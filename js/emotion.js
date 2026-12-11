@@ -1,5 +1,5 @@
 // 블렌드셰이프 → FACS AU 그룹 → 기준선 보정 → 6감정 점수 → softmax → 확신도 (PLAN.md 3.1)
-// V-A 좌표와 날씨(PLAN.md 3.2)는 다음 단계에서 이 파일에 이어서 구현한다.
+// → 감정 좌표 가중합 → (valence, arousal) → EMA → 사분면 날씨 + 히스테리시스 (PLAN.md 3.2)
 //
 // AU 규칙의 출처 구분 (기획서 2장 표와 notes/ai_usage.md에 같은 내용)
 //   [수업]  9주차 강의자료 「FACS」: 기쁨 AU6+AU12(p.7·8), 슬픔 AU1+AU4+AU15(p.8),
@@ -55,6 +55,33 @@ const SOFTMAX_TEMPERATURE = 0.08;
 
 // 확신도(0~1)가 이보다 낮으면 "아직 확실하지 않아요". 온도를 낮추면 확신도가 전체적으로 오르므로 함께 올렸다(0.4 → 0.5).
 export const LOW_CONFIDENCE = 0.5;
+
+/* ---- V-A 좌표와 날씨 (PLAN 3.2) ---- */
+// 감정별 Russell 원형 모델 기준 좌표 {v: 쾌(valence), a: 각성(arousal)} — PLAN 3.2 값 그대로 [설계: 사용자]
+export const VA_COORDS = {
+  joy: { v: 0.8, a: 0.5 },       // 기쁨
+  surprise: { v: 0.2, a: 0.8 },  // 놀람
+  fear: { v: -0.6, a: 0.7 },     // 두려움
+  angry: { v: -0.7, a: 0.6 },    // 화남
+  sad: { v: -0.7, a: -0.4 },     // 슬픔
+  neutral: { v: 0.1, a: -0.3 },  // 평온
+};
+
+// V·A 계산 주기(ms). 카메라든 시뮬레이션이든 이 주기로 state.emotion.probs를 읽어 V·A·날씨를 갱신한다.
+const VA_TICK_MS = 100;
+
+// V·A 지수 이동 평균 계수(주기마다 새 값을 따라가는 비율). 0.25 @ 100ms ≈ 시간 상수 0.35초.
+// 올리면 점이 빨리 따라가지만 더 떨리고, 내리면 부드럽지만 늦게 반응한다.
+const VA_EMA_ALPHA = 0.25;
+
+// 원점에서 이 거리 안이면 감정이 뚜렷하지 않다고 보고 안개.
+const FOG_RADIUS = 0.15;
+
+// 확신도가 이보다 낮으면 안개 (표정 카드의 "아직 확실하지 않아요"와 같은 기준).
+const FOG_CONFIDENCE = LOW_CONFIDENCE;
+
+// 히스테리시스: 새 날씨 판정이 이 시간 동안 계속 같아야 실제 날씨를 바꾼다(깜빡임 방지).
+const WEATHER_HOLD_MS = 2000;
 
 // 슬픔에 AU4를 다 반영하려면 AU1이나 AU15가 이만큼 있어야 한다(0~이 값 사이는 서서히 반영).
 const SAD_AU4_GATE = 0.15;
@@ -252,7 +279,7 @@ export function setEmotion({ currentEmotion, probs, confidence, scores }, source
   em.confidence = confidence;
   em.source = source;
   em.updatedAt = Date.now();
-  // valence·arousal은 다음 단계(PLAN 3.2)에서 채운다.
+  // valence·arousal·날씨는 updateAffect()가 주기마다 probs를 읽어 갱신한다.
 }
 
 // 카메라를 끄거나 기준선을 다시 맞출 때: 표정 정보 없음으로 되돌린다.
@@ -269,3 +296,81 @@ export function clearEmotion() {
   em.valence = null;
   em.arousal = null;
 }
+
+/* ---------- 6. 6감정 확률 → Valence/Arousal (PLAN 3.2, Russell 원형 모델) ---------- */
+// 내부 확률(state.emotion.probs, 표시용 1~97% 압축 전 값)로 감정 좌표를 가중합한다. 확률 합이 1이므로 결과도 원 안에 있다.
+export function probsToVA(probs) {
+  let v = 0;
+  let a = 0;
+  for (const e of EMOTIONS) {
+    const p = probs[e] ?? 0;
+    v += p * VA_COORDS[e].v;
+    a += p * VA_COORDS[e].a;
+  }
+  return { v, a };
+}
+
+/* ---------- 7. 날씨 판정 (사분면 규칙, PLAN 3.2) ----------
+   cause: 'quadrant'(사분면) | 'center'(원점 근처) | 'lowConfidence'(확신도 낮음) | 'noFace'(얼굴 없음) | 'noData'(표정 정보 없음) */
+export function classifyWeather(em, faceMissing) {
+  if (faceMissing) return { weather: 'fog', cause: 'noFace' };
+  if (em.valence === null || em.arousal === null) return { weather: 'fog', cause: 'noData' };
+  if (em.confidence < FOG_CONFIDENCE) return { weather: 'fog', cause: 'lowConfidence' };
+  if (Math.hypot(em.valence, em.arousal) < FOG_RADIUS) return { weather: 'fog', cause: 'center' };
+  const pos = em.valence >= 0;
+  const high = em.arousal >= 0;
+  const weather = pos ? (high ? 'sunny' : 'breeze') : (high ? 'storm' : 'rain');
+  return { weather, cause: 'quadrant' };
+}
+
+/* ---------- 8. 주기 갱신: V·A EMA → 날씨 후보 → 히스테리시스 → state.emotion ---------- */
+let pendingWeather = null;
+let pendingSince = 0;
+let affectTimer = 0;
+
+export function updateAffect(now = performance.now()) {
+  const em = state.emotion;
+  const has = em.source !== null && em.currentEmotion !== null;
+
+  if (has) {
+    const target = probsToVA(em.probs);
+    if (em.valence === null || em.arousal === null) { // 처음 값은 바로 놓는다(원점에서 미끄러져 오지 않게)
+      em.valence = target.v;
+      em.arousal = target.a;
+    } else {
+      em.valence += (target.v - em.valence) * VA_EMA_ALPHA;
+      em.arousal += (target.a - em.arousal) * VA_EMA_ALPHA;
+    }
+  } else {
+    em.valence = null;
+    em.arousal = null;
+  }
+
+  // 얼굴 없음: 카메라 표정을 쓰는 중인데 얼굴이 사라졌을 때 (시뮬레이션 중에는 보지 않는다)
+  const faceMissing = state.app.cameraOn && !state.app.simulate && state.vision.faceDetected === false;
+  const { weather, cause } = classifyWeather(em, faceMissing);
+
+  if (weather === em.weather) {
+    pendingWeather = null;
+    em.weatherCause = cause; // 같은 날씨 안에서 이유만 바뀐 경우(예: 안개 원인)는 바로 반영
+  } else {
+    if (weather !== pendingWeather) {
+      pendingWeather = weather;
+      pendingSince = now;
+    }
+    if (now - pendingSince >= WEATHER_HOLD_MS) {
+      em.weather = weather;
+      em.weatherCause = cause;
+      pendingWeather = null;
+    }
+  }
+  em.weatherPending = pendingWeather;
+}
+
+export function startAffectLoop() {
+  if (affectTimer) return;
+  updateAffect();
+  affectTimer = setInterval(() => updateAffect(performance.now()), VA_TICK_MS);
+}
+
+export const WEATHER_HOLD_SECONDS = WEATHER_HOLD_MS / 1000;

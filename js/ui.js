@@ -1,9 +1,10 @@
-// 화면 틀: 모드 탭, 카메라 동의, API 키 입력, 카메라 버튼, 날씨 배경, 표정 카드, 개발용 시뮬레이션
-// 표정 카드는 state(state.emotion, state.vision)만 읽어서 그린다.
+// 화면 틀: 모드 탭, 카메라 동의, API 키 입력, 카메라 버튼, 날씨 배경, 표정 카드, 마음 지도, 개발용 시뮬레이션
+// 표정 카드·마음 지도·날씨 배경은 state(state.emotion, state.vision)만 읽어서 그린다. 계산은 emotion.js가 한다.
 import { state } from './state.js';
 import {
   WEATHER_NAMES, EMOTIONS, EMOTION_NAMES, LOW_CONFIDENCE,
   analyzeScores, setEmotion, clearEmotion, getSensitivity, setSensitivity, toDisplayProb,
+  WEATHER_HOLD_SECONDS,
 } from './emotion.js';
 import { loadApiKey, isKeyRemembered, saveApiKey, clearApiKey } from './chat.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
@@ -20,8 +21,16 @@ const WEATHER_MOODS = {
 
 const RENDER_INTERVAL_MS = 100; // 표정 카드는 초당 10회만 다시 그린다(프레임마다 DOM을 고치지 않음)
 
+// 마음 지도 (SVG 좌표: 중심 100,100, 반지름 90 = 값 1)
+const MAP_CENTER = 100;
+const MAP_RADIUS = 90;
+const TRAIL_MS = 5000;          // 꼬리 길이: 최근 약 5초
+const TRAIL_SAMPLE_MS = 100;    // 꼬리 점 간격
+const TRAIL_PIECES = 5;         // 1초씩 5조각, 오래될수록 옅게
+
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let lightningTimer = null;
+let shownWeather = null; // 지금 배경에 그려진 날씨 (자동이면 state.emotion.weather, 수동이면 state.app.manualWeather)
 
 const $ = (id) => document.getElementById(id);
 
@@ -32,9 +41,9 @@ export function initUI() {
   initParticles();
   initDevWeather();
   initEmotionCard();
+  initMap();
   initSimulation();
   initSensitivity();
-  setWeather(state.emotion.weather);
   setInterval(renderTick, RENDER_INTERVAL_MS);
   renderTick();
 }
@@ -66,15 +75,50 @@ export function setMode(mode) {
   });
 }
 
-/* ---------- 날씨 배경 ---------- */
-export function setWeather(weather) {
+/* ---------- 날씨 배경 ----------
+   state.emotion.weather(자동) 또는 state.app.manualWeather(수동)가 바뀌었을 때만 body 클래스를 바꾼다.
+   하늘색·입자 전환(1.2초)은 CSS가 담당한다. */
+function applyWeatherView(weather) {
   if (!WEATHERS.includes(weather)) return;
-  state.emotion.weather = weather;
+  shownWeather = weather;
   WEATHERS.forEach((w) => document.body.classList.toggle(`weather-${w}`, w === weather));
   $('weather-name').textContent = WEATHER_NAMES[weather];
   $('weather-emoji').textContent = WEATHER_MOODS[weather].emoji;
   $('weather-desc').textContent = WEATHER_MOODS[weather].mood;
   scheduleLightning();
+}
+
+function renderWeather() {
+  const em = state.emotion;
+  const auto = state.app.weatherAuto;
+  put('weatherView', auto ? em.weather : state.app.manualWeather, applyWeatherView);
+  put('weatherReason', auto ? weatherReason(em) : `수동 고정 (개발용) → ${WEATHER_NAMES[state.app.manualWeather]}`,
+    (t) => { $('weather-reason').textContent = t; });
+}
+
+const signed = (x) => `${x < 0 ? '−' : '+'}${Math.abs(x).toFixed(2)}`;
+
+// 날씨 이름 옆 한 줄 이유. 예: "쾌 +0.42, 각성 −0.18 → 산들바람"
+function weatherReason(em) {
+  const name = WEATHER_NAMES[em.weather];
+  const va = em.valence === null ? '' : `쾌 ${signed(em.valence)}, 각성 ${signed(em.arousal)}`;
+  let text;
+  switch (em.weatherCause) {
+    case 'quadrant': text = `${va} → ${name}`; break;
+    case 'center': text = `${va} · 중심 근처 → ${name}`; break;
+    case 'lowConfidence': text = `확신도 ${Math.round(em.confidence * 100)}% · 감정이 애매함 → ${name}`; break;
+    case 'noFace': text = `얼굴이 보이지 않음 → ${name}`; break;
+    default: text = `표정 정보 없음 → ${name}`;
+  }
+  if (em.weatherPending) text += ` (${WEATHER_NAMES[em.weatherPending]}${josaRo(em.weatherPending)} 바뀌는 중…)`;
+  return text;
+}
+
+// '비로', '햇살로', '산들바람으로', '폭풍으로', '옅은 안개로'
+function josaRo(weather) {
+  const last = WEATHER_NAMES[weather].at(-1).charCodeAt(0) - 0xac00;
+  const jong = last >= 0 && last < 11172 ? last % 28 : 0;
+  return jong === 0 || jong === 8 ? '로' : '으로';
 }
 
 // 반짝이·나뭇잎·빗방울을 무작위 위치에 만든다. 움직임은 CSS가 담당한다.
@@ -96,7 +140,7 @@ function scheduleLightning() {
   clearTimeout(lightningTimer);
   const storm = document.querySelector('.fx-storm');
   storm.classList.remove('is-flash');
-  if (state.emotion.weather !== 'storm') return;
+  if (shownWeather !== 'storm') return;
 
   lightningTimer = setTimeout(() => {
     scheduleLightning();
@@ -106,11 +150,40 @@ function scheduleLightning() {
   }, 4000 + Math.random() * 4000);
 }
 
+/* ---------- 개발용: 날씨 배경 자동/수동 ----------
+   자동(기본): 배경이 state.emotion.weather를 따른다. 수동: 버튼으로 고른 날씨에 배경을 고정한다.
+   수동이어도 state.emotion.weather 계산은 계속된다(배경만 고정). */
 function initDevWeather() {
+  $('weather-auto').addEventListener('click', () => setWeatherAuto(true));
+  $('weather-manual').addEventListener('click', () => setWeatherAuto(false));
   $('dev-weather').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-weather]');
-    if (btn) setWeather(btn.dataset.weather);
+    if (!btn || state.app.weatherAuto) return;
+    state.app.manualWeather = btn.dataset.weather;
+    renderDevWeather();
+    renderTick();
   });
+  renderDevWeather();
+}
+
+function setWeatherAuto(auto) {
+  state.app.weatherAuto = auto;
+  if (!auto) state.app.manualWeather = shownWeather ?? state.emotion.weather; // 지금 보이는 날씨에서 시작
+  renderDevWeather();
+  renderTick();
+}
+
+function renderDevWeather() {
+  const auto = state.app.weatherAuto;
+  $('weather-auto').setAttribute('aria-pressed', String(auto));
+  $('weather-manual').setAttribute('aria-pressed', String(!auto));
+  $('dev-weather').querySelectorAll('[data-weather]').forEach((btn) => {
+    btn.disabled = auto;
+    btn.setAttribute('aria-pressed', String(!auto && btn.dataset.weather === state.app.manualWeather));
+  });
+  $('weather-mode-help').textContent = auto
+    ? `자동: 표정(또는 시뮬레이션)으로 계산한 날씨를 따라가요. 판정이 ${WEATHER_HOLD_SECONDS}초 동안 같아야 바뀌어요. 아래 버튼은 수동일 때만 써요.`
+    : '수동: 아래 버튼으로 고른 날씨에 배경이 고정돼요. 표정 계산은 계속되고, 자동으로 돌리면 다시 따라가요.';
 }
 
 /* ---------- API 키 ---------- */
@@ -244,6 +317,73 @@ function put(key, value, apply) {
 function renderTick() {
   renderCamera();
   renderEmotion();
+  renderMap();
+  renderWeather();
+}
+
+/* ---------- 마음 지도: 현재 위치 점 + 최근 5초 꼬리 + V·A 숫자 ----------
+   DOM은 처음에 한 번만 만들고, 이후에는 점의 transform과 꼬리의 points 속성만 바꾼다. */
+const trail = [];        // { x, y, t } — 최근 TRAIL_MS 동안의 지도 좌표
+const trailLines = [];   // <polyline> × TRAIL_PIECES (0 = 가장 최근)
+let lastTrailAt = 0;
+
+function initMap() {
+  const g = $('va-trail');
+  const ns = 'http://www.w3.org/2000/svg';
+  for (let i = 0; i < TRAIL_PIECES; i += 1) {
+    const line = document.createElementNS(ns, 'polyline');
+    line.setAttribute('class', 'va-trail-line');
+    line.style.opacity = String(0.55 * (1 - i / TRAIL_PIECES)); // 0.55 → 0.11
+    g.append(line);
+    trailLines.push(line);
+  }
+}
+
+function toMap(v, a) {
+  return {
+    x: MAP_CENTER + v * MAP_RADIUS,
+    y: MAP_CENTER - a * MAP_RADIUS, // 각성이 위쪽
+  };
+}
+
+function renderMap() {
+  const em = state.emotion;
+  const has = em.valence !== null && em.arousal !== null;
+  const now = performance.now();
+
+  if (!has) {
+    trail.length = 0;
+  } else if (now - lastTrailAt >= TRAIL_SAMPLE_MS - 5) {
+    lastTrailAt = now;
+    const { x, y } = toMap(em.valence, em.arousal);
+    trail.push({ x, y, t: now });
+  }
+  while (trail.length && now - trail[0].t > TRAIL_MS) trail.shift();
+
+  put('dotShow', has, (on) => $('va-dot').classList.toggle('is-on', on));
+  if (has) {
+    const { x, y } = toMap(em.valence, em.arousal);
+    put('dotPos', `${x.toFixed(1)},${y.toFixed(1)}`, (p) => {
+      const [px, py] = p.split(',');
+      $('va-dot').style.transform = `translate(${px}px, ${py}px)`; // SVG 안에서 px = 지도 좌표 단위
+    });
+  }
+
+  // 꼬리: 1초 단위 조각으로 나눠 오래된 조각일수록 옅게. 이어지도록 조각 끝점을 공유한다.
+  for (let i = 0; i < TRAIL_PIECES; i += 1) {
+    const newer = now - i * 1000;
+    const older = now - (i + 1) * 1000;
+    const pts = [];
+    for (let j = 0; j < trail.length; j += 1) {
+      const p = trail[j];
+      const nextIn = trail[j + 1] && trail[j + 1].t > older && trail[j + 1].t <= newer;
+      if ((p.t > older && p.t <= newer) || (nextIn && p.t <= older)) pts.push(`${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+    }
+    put(`trail-${i}`, pts.length > 1 ? pts.join(' ') : '', (s) => trailLines[i].setAttribute('points', s));
+  }
+
+  put('va-v', has ? signed(em.valence) : '—', (t) => { $('va-v').textContent = t; });
+  put('va-a', has ? signed(em.arousal) : '—', (t) => { $('va-a').textContent = t; });
 }
 
 function renderCamera() {

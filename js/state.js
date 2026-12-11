@@ -8,9 +8,11 @@ export const state = {
     confidence: 0,             // 0~1, 섀넌 엔트로피 기반 확신도
     source: null,              // 'camera' | 'sim'(개발용 시뮬레이션) | null(정보 없음)
     updatedAt: 0,              // 마지막으로 바뀐 시각(ms)
-    valence: null,             // -1~1, 다음 단계(PLAN 3.2)에서 채움
-    arousal: null,             // -1~1, 다음 단계(PLAN 3.2)에서 채움
-    weather: 'fog',            // sunny | breeze | rain | storm | fog
+    valence: null,             // -1~1 쾌, 6감정 확률의 좌표 가중합 + EMA (PLAN 3.2). 표정 정보가 없으면 null
+    arousal: null,             // -1~1 각성, 위와 같음
+    weather: 'fog',            // sunny | breeze | rain | storm | fog (히스테리시스를 거친 확정 날씨)
+    weatherCause: 'noData',    // quadrant | center | lowConfidence | noFace | noData — 지금 날씨가 된 이유
+    weatherPending: null,      // 바뀌기를 기다리는 날씨 후보(2초 유지되면 확정), 없으면 null
     focusState: 'focused',     // focused | drowsy | away | restless
     textEmotion: null,
     textValence: null,
@@ -34,5 +36,7 @@ export const state = {
     consent: null,             // null(아직 안 물음) | 'granted' | 'declined'
     cameraOn: false,
     simulate: false,           // 개발용 감정 시뮬레이션이 켜져 있으면 카메라 결과 대신 쓴다
+    weatherAuto: true,         // 개발용: true면 배경이 state.emotion.weather를 따르고, false면 manualWeather로 고정
+    manualWeather: 'fog',      // 개발용 수동 날씨
   },
 };

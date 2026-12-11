@@ -494,6 +494,21 @@ body.weather-fog { --blur: 18px; }
 .va-axis { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; }
 .va-quad { font-size: 11px; fill: var(--ink); text-anchor: middle; }
 .va-label { font-size: 9px; fill: var(--ink-soft); }
+.va-fog-zone { fill: none; stroke: var(--ink-soft); stroke-width: 0.8; stroke-dasharray: 2 2; opacity: 0.45; }
+.va-trail-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+/* 점은 transform으로만 움직인다. 0.1초마다 오는 새 위치 사이를 CSS가 보간한다 */
+.va-dot { opacity: 0; transform: translate(100px, 100px); transition: transform 0.2s linear, opacity 0.4s ease; }
+.va-dot.is-on { opacity: 1; }
+.va-dot-halo { fill: var(--accent); opacity: 0.22; }
+.va-dot-core { fill: var(--accent); stroke: #fff; stroke-width: 1.8; }
+.va-readout {
+  margin: 0; text-align: center; font-size: 0.8rem; color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+.va-readout b { color: var(--ink); font-weight: 700; }
+@media (prefers-reduced-motion: reduce) {
+  .va-dot { transition: opacity 0.4s ease; }
+}
 
 /* 날씨 카드 */
 .weather-card {
@@ -504,6 +519,7 @@ body.weather-fog { --blur: 18px; }
 .weather-emoji { font-size: 3.4rem; line-height: 1.15; }
 .weather-name { font-family: var(--font-brand); font-size: 1.8rem; line-height: 1.3; }
 .weather-desc { font-size: 1.15rem; font-weight: 500; word-break: keep-all; }
+.weather-reason { font-size: 0.8rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; word-break: keep-all; }
 
 /* 챗봇 */
 .chat-log {
@@ -538,6 +554,9 @@ body.weather-fog { --blur: 18px; }
 }
 .dev-panel summary { cursor: pointer; }
 .dev-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.dev-panel .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.dev-panel .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+#weather-mode-help { margin-top: 8px; }
 .sim { display: grid; gap: 8px; margin-top: 10px; }
 .sim-help { margin: 0; color: var(--ink-soft); }
 .sens { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0 6px; }

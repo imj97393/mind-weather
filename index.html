@@ -146,12 +146,22 @@
               <text x="4" y="96" class="va-label" text-anchor="start">불쾌</text>
               <text x="104" y="8" class="va-label">각성</text>
               <text x="104" y="198" class="va-label">이완</text>
+              <circle cx="100" cy="100" r="13.5" class="va-fog-zone"/>
+              <!-- 최근 약 5초의 궤적: 1초 단위 조각 5개, 오래될수록 옅게 (ui.js가 points만 바꾼다) -->
+              <g class="va-trail" id="va-trail"></g>
+              <!-- 현재 위치: transform으로만 움직인다 -->
+              <g class="va-dot" id="va-dot">
+                <circle r="9" class="va-dot-halo"/>
+                <circle r="5" class="va-dot-core"/>
+              </g>
             </svg>
           </div>
-          <div class="weather-card" id="weather-card" aria-live="polite">
+          <p class="va-readout" id="va-readout">쾌(V) <b id="va-v">—</b> · 각성(A) <b id="va-a">—</b></p>
+          <div class="weather-card" id="weather-card">
             <span class="weather-emoji" id="weather-emoji" aria-hidden="true">🌫️</span>
-            <span class="weather-name" id="weather-name">옅은 안개</span>
+            <span class="weather-name" id="weather-name" aria-live="polite">옅은 안개</span>
             <span class="weather-desc" id="weather-desc">아직 마음이 흐릿한 날</span>
+            <span class="weather-reason" id="weather-reason">표정 정보 없음 → 옅은 안개</span>
           </div>
         </article>
 
@@ -169,7 +179,12 @@
       </div>
 
       <details class="dev-panel">
-        <summary>개발용: 날씨 배경 바꿔 보기</summary>
+        <summary>개발용: 날씨 배경 (자동/수동)</summary>
+        <div class="dev-buttons" role="group" aria-label="날씨 배경 제어 방식">
+          <button type="button" class="btn btn--ghost btn--small" id="weather-auto" aria-pressed="true">자동 (표정 따라)</button>
+          <button type="button" class="btn btn--ghost btn--small" id="weather-manual" aria-pressed="false">수동 (버튼으로 고정)</button>
+        </div>
+        <p class="sim-help" id="weather-mode-help">자동: 표정(또는 시뮬레이션)으로 계산한 날씨를 따라가요. 아래 버튼은 수동일 때만 써요.</p>
         <div class="dev-buttons" id="dev-weather">
           <button type="button" class="btn btn--ghost btn--small" data-weather="sunny">햇살</button>
           <button type="button" class="btn btn--ghost btn--small" data-weather="breeze">산들바람</button>
@@ -183,7 +198,7 @@
         <summary>개발용: 감정 시뮬레이션 (카메라 없이 시연·테스트)</summary>
         <div class="sim">
           <label class="check"><input type="checkbox" id="sim-on"> 시뮬레이션 켜기 — 켜 있는 동안 카메라 결과 대신 아래 값을 씀</label>
-          <p class="sim-help">각 슬라이더는 감정 점수(0~1)예요. 카메라와 같은 softmax·확신도 계산을 거쳐 표정 카드에 나타나요.</p>
+          <p class="sim-help">각 슬라이더는 감정 점수(0~1)예요. 카메라와 같은 softmax·확신도 → 쾌·각성(V-A) → 날씨 계산을 거쳐 표정 카드, 마음 지도, 날씨 배경에 나타나요.</p>
           <div class="sim-sliders" id="sim-sliders"></div>
           <div class="dev-buttons" id="sim-presets">
             <button type="button" class="btn btn--ghost btn--small" data-preset="joy">기쁨</button>
