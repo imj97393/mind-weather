@@ -149,6 +149,12 @@
               <circle cx="100" cy="100" r="13.5" class="va-fog-zone"/>
               <!-- 최근 약 5초의 궤적: 1초 단위 조각 5개, 오래될수록 옅게 (ui.js가 points만 바꾼다) -->
               <g class="va-trail" id="va-trail"></g>
+              <!-- 말의 위치(◆)와 보낼 때 표정 위치(○): 메시지를 보내면 나타났다가 몇 초 뒤 서서히 사라진다. 불일치면 점선으로 잇는다 -->
+              <g class="va-text" id="va-text">
+                <line class="va-gap-line" id="va-gap-line" x1="100" y1="100" x2="100" y2="100"/>
+                <circle class="va-face-at-send" id="va-face-at-send" r="6" cx="100" cy="100"/>
+                <rect class="va-text-marker" id="va-text-marker" x="-6" y="-6" width="12" height="12" transform="translate(100 100) rotate(45)"/>
+              </g>
               <!-- 현재 위치: transform으로만 움직인다 -->
               <g class="va-dot" id="va-dot">
                 <circle r="9" class="va-dot-halo"/>
@@ -157,6 +163,8 @@
             </svg>
           </div>
           <p class="va-readout" id="va-readout">쾌(V) <b id="va-v">—</b> · 각성(A) <b id="va-a">—</b></p>
+          <p class="va-legend" aria-hidden="true"><span class="lg-dot">●</span> 표정 <span class="lg-diamond">◆</span> 말 <span class="lg-ring">○</span> 보낼 때 표정</p>
+          <p class="incong-alert" id="incong-alert" role="status" hidden><span class="incong-icon" aria-hidden="true">🎭</span><span id="incong-text"></span></p>
           <div class="weather-card" id="weather-card">
             <span class="weather-emoji" id="weather-emoji" aria-hidden="true">🌫️</span>
             <span class="weather-name" id="weather-name" aria-live="polite">옅은 안개</span>
@@ -227,6 +235,21 @@
             <button type="button" class="btn btn--ghost btn--small" data-preset="mixed">애매함</button>
           </div>
         </div>
+      </details>
+
+      <details class="dev-panel">
+        <summary>개발용: 불일치 시뮬레이션 · 오프라인 강제</summary>
+        <label class="check"><input type="checkbox" id="force-offline"> 오프라인 강제 — 켜면 Gemini를 부르지 않고 사전 감정 분석과 오프라인 답변만 써요</label>
+        <p class="sim-help">버튼을 누르면 시뮬레이션 표정을 켜고, 표정을 3초 유지한 뒤 그 말을 실제로 보내요. 카메라 때와 같은 경로(직전 3초 표정 평균 → 글 감정 → 불일치 판정 → 구름이)를 타요. 시뮬레이션을 직접 켜 두고 채팅창에 말을 써도 돼요.</p>
+        <div class="dev-buttons" id="incong-cases">
+          <button type="button" class="btn btn--ghost btn--small" data-preset="joy" data-say="슬퍼">① 웃음 + "슬퍼"</button>
+          <button type="button" class="btn btn--ghost btn--small" data-preset="neutral" data-say="너무 힘들어">② 무표정 + "너무 힘들어"</button>
+          <button type="button" class="btn btn--ghost btn--small" data-preset="angry" data-say="괜찮아">③ 찡그림 + "괜찮아"</button>
+          <button type="button" class="btn btn--ghost btn--small" data-preset="joy" data-say="신나!">④ 웃음 + "신나!"</button>
+          <button type="button" class="btn btn--ghost btn--small" data-preset="sad" data-say="시험 망쳤어">⑤ 슬픔 + "시험 망쳤어"</button>
+          <button type="button" class="btn btn--ghost btn--small" data-preset="surprise" data-say="헐">⑥ 놀람 + "헐"</button>
+        </div>
+        <p class="sim-help" id="incong-case-status" role="status"></p>
       </details>
 
       <details class="dev-panel">

@@ -509,6 +509,25 @@ body.weather-fog { --blur: 18px; }
 @media (prefers-reduced-motion: reduce) {
   .va-dot { transition: opacity 0.4s ease; }
 }
+/* 말의 위치 ◆ · 보낼 때 표정 ○ · 불일치 점선 (나타난 뒤 몇 초 지나면 2초에 걸쳐 사라짐) */
+.va-text { --text-mark: #d9480f; opacity: 0; transition: opacity 2s ease; pointer-events: none; }
+.va-text.is-on { opacity: 1; transition: opacity 0.3s ease; }
+.va-text-marker { fill: var(--text-mark); stroke: #fff; stroke-width: 1.8; }
+.va-face-at-send { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-dasharray: 2 2; }
+.va-gap-line { stroke: var(--text-mark); stroke-width: 2; stroke-dasharray: 4 3; opacity: 0; }
+.va-text.is-incong .va-gap-line { opacity: 0.9; }
+.va-legend { margin: 0; text-align: center; font-size: 0.74rem; color: var(--ink-soft); }
+.va-legend .lg-dot, .va-legend .lg-ring { color: var(--accent); }
+.va-legend .lg-diamond { color: #d9480f; }
+.incong-alert {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin: 0; padding: 8px 12px; border-radius: 12px;
+  background: #fff1e6; color: #5c2400; border: 1.5px solid #f08c4a;
+  font-size: 0.9rem; font-weight: 700; font-variant-numeric: tabular-nums; word-break: keep-all; text-align: center;
+}
+.incong-alert[hidden] { display: none; }
+.incong-icon { font-size: 1.3rem; }
+.dev-panel .check { display: block; margin-top: 10px; }
 
 /* 날씨 카드 */
 .weather-card {

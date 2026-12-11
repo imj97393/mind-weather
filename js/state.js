@@ -15,12 +15,32 @@ export const state = {
     weatherCause: 'noData',    // quadrant | ambiguousSurprise | center | lowConfidence | noFace | noData — 지금 날씨가 된 이유
     weatherPending: null,      // 바뀌기를 기다리는 날씨 후보(2초 유지되면 확정), 없으면 null
     focusState: 'focused',     // focused | drowsy | away | restless
-    textEmotion: null,
-    textValence: null,
-    occType: null,
+    // 텍스트 감정 (state.text의 핵심 값을 같은 이름으로 복사해 둔다. 프롬프트·로그가 state.emotion 하나만 읽게)
+    textEmotion: null,         // 기쁨 | 슬픔 | 화남 | 놀람 | 두려움 | 평온 | 중립
+    textValence: null,         // -1~1
+    occType: null,             // '사건의 결과: 슬픔' 등 (textlex.js OCC_TYPES)
+    // 표정-텍스트 불일치 (textemotion.js가 메시지를 보낼 때 판정, 다음 메시지까지 유지)
     isIncongruent: false,
-    persona: null,             // coach | comfort | focus | energy | explorer (persona.js가 1초마다 날씨로 정함)
+    incongruenceGap: null,     // |faceV − textV|
+    faceVAtSend: null,         // 전송 직전 3초 동안의 표정 V(EMA 값) 평균. 표정 정보가 없으면 null
+    faceAAtSend: null,         // 같은 3초의 표정 A 평균 (마음 지도에 점선을 그릴 때만 씀)
+    textV: null,               // 판정에 쓴 말의 V (= textValence)
+    incongruenceReason: null,  // 판정 이유 한 줄 (예: "표정 정보 없음 (카메라 꺼짐)")
+    incongruenceConditions: null, // { conf, sign, gap } 각 조건 통과 여부
+    surpriseDirection: null,   // 놀람 모호일 때 말로 정한 방향: positive | negative | null
+    textMarkerAt: 0,           // 마지막 판정 시각(ms) — 마음 지도 ◆ 마커를 몇 초 보여 주고 지운다
+    persona: null,             // deep | coach | comfort | focus | energy | explorer (불일치면 deep, 아니면 날씨로 1초마다)
     trend: null,               // 최근 30초 쾌(V) 추세: up | down | flat, 표본이 부족하면 null
+  },
+
+  // 마지막 메시지의 텍스트 감정 (textemotion.js)
+  text: {
+    emotion: null,             // 기쁨 | 슬픔 | 화남 | 놀람 | 두려움 | 평온 | 중립
+    valence: null,             // -1~1
+    occType: null,
+    source: null,              // 'dict'(사전) | 'gemini'
+    reason: null,              // 판단 근거
+    note: null,                // 경로 안내(예: "Gemini 응답으로 덮어씀", "오프라인 강제 → 사전 결과")
   },
 
   // 카메라·얼굴 인식 진행 상황 (vision.js가 쓰고, ui.js가 읽어 안내 문구를 그린다)
@@ -40,5 +60,6 @@ export const state = {
     simulate: false,           // 개발용 감정 시뮬레이션이 켜져 있으면 카메라 결과 대신 쓴다
     weatherAuto: true,         // 개발용: true면 배경이 state.emotion.weather를 따르고, false면 manualWeather로 고정
     manualWeather: 'fog',      // 개발용 수동 날씨
+    forceOffline: false,       // 개발용: true면 Gemini를 부르지 않고 사전·오프라인 답변만 쓴다
   },
 };

@@ -3,6 +3,7 @@
 // 키는 요청 헤더(x-goog-api-key)에만 쓰고, 콘솔·화면·패널에 절대 내보내지 않는다.
 // 서버로 가는 것: 동적 System Prompt(감정 숫자 변수) + 사용자가 쓴 글 + 구름이의 이전 답. 영상·이미지·랜드마크는 보내지 않는다.
 import { collectSignals, buildSystemPrompt, analyzeConversation, PERSONAS } from './persona.js';
+import { state } from './state.js';
 
 /* ==================== 설정 상수 ==================== */
 // 모델 이름은 이 상수로만 관리한다. 2026-12-12 공식 문서(ai.google.dev → aistudio.google.com/docs/models)에서 확인.
@@ -92,6 +93,26 @@ const OFFLINE_TONE = {
   explorer: ['', '', ''],
 };
 const AMBIGUOUS_REPLY = '놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?';
+// 놀람이 모호했는데 말에서 방향이 보일 때 (되묻지 않고 말을 따른다)
+const AMBIGUOUS_RESOLVED = {
+  positive: '좋은 쪽으로 놀라셨나 봐요. 어떤 일이었는지 더 들려줄래요?',
+  negative: '많이 당황스러우셨겠어요. 무슨 일이 있었는지 천천히 말해 줄래요?',
+};
+
+// 깊은 공감형 (표정-텍스트 불일치): 다름을 지적하지 않고 먼저 안아 준 뒤, 어떤 마음이 더 큰지 묻는다.
+// sayNeg = 말은 부정인데 표정은 밝음 / sayPos = 말은 괜찮다는데 표정은 어두움
+const OFFLINE_INCONGRUENT = {
+  sayNeg: [
+    '말씀에는 무거운 마음이 담겨 있는데 표정은 조금 밝아 보이기도 해요. 둘 다 진짜일 수 있어요. 지금은 어떤 마음이 더 큰지 궁금해요.',
+    '그런 마음이 드셨군요. 얼굴은 웃고 있어도 속은 다를 수 있죠. 지금 마음속에서 제일 큰 건 어떤 느낌이에요?',
+    '힘든 마음을 꺼내 주셔서 고마워요. 겉으로는 괜찮아 보여도 안쪽은 지쳐 있을 수 있어요. 어느 쪽 마음이 더 크게 느껴져요?',
+  ],
+  sayPos: [
+    '말씀은 괜찮다고 하시는데 표정은 조금 지쳐 보이기도 해요. 둘 다 진짜일 수 있어요. 어떤 마음이 더 큰지 궁금해요.',
+    '괜찮다고 말해 주셨네요. 그래도 억지로 괜찮지 않아도 돼요. 지금 마음을 한 단어로 하면 뭐예요?',
+    '좋은 마음도 있으시군요. 한편으로는 표정에 다른 마음이 살짝 비치는 것 같기도 해요. 요즘 어떤 마음이 더 자주 들어요?',
+  ],
+};
 
 const rotation = {};
 function pick(name, list) { // 같은 목록은 돌려 가며 쓴다
@@ -102,6 +123,11 @@ function pick(name, list) { // 같은 목록은 돌려 가며 쓴다
 
 function offlineReply(signals) {
   const cat = signals.textCategoryKey;
+  if (signals.incongruent) { // 불일치면 날씨 페르소나보다 깊은 공감형이 먼저
+    const dir = signals.textVNum < 0 ? 'sayNeg' : 'sayPos';
+    return pick(`inc-${dir}`, OFFLINE_INCONGRUENT[dir]);
+  }
+  if (signals.ambiguousValence && signals.surpriseDirection) return AMBIGUOUS_RESOLVED[signals.surpriseDirection];
   if (signals.ambiguousValence && (cat === 'other' || cat === 'greeting')) return AMBIGUOUS_REPLY; // 글에 단서가 없을 때만 표정으로 되묻기
   const parts = [pick(`e-${cat}`, OFFLINE_EMPATHY[cat])];
   if (signals.suggestionAllowed) {
@@ -119,7 +145,7 @@ let lastNoticeKind = null;
 let noticeRepeat = 0;
 const REPEAT_NOTICES = ['이번에도 오프라인으로 답했어요.', null]; // 같은 이유가 두 번째면 짧게, 세 번째부터는 생략
 
-const ONCE_ONLY = ['nokey']; // 키 없음 안내는 처음 한 번만
+const ONCE_ONLY = ['nokey', 'forced']; // 키 없음 안내는 처음 한 번만
 
 function makeNotice(kind, text) {
   if (kind !== lastNoticeKind) {
@@ -153,9 +179,11 @@ function describeHttpError(status, body) {
 
 /* ---------- Gemini 호출 ---------- */
 // 보내는 것: systemInstruction(텍스트) + contents(대화 글). 다른 데이터는 넣지 않는다.
-async function callOnce(model, apiKey, systemPrompt, contents) {
+// opts.timeoutMs: 대기 시간, opts.json: true면 JSON으로만 답하게 한다(텍스트 감정 분석용)
+async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
+  const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
   try {
     res = await fetch(`${API_BASE}/${model}:generateContent`, {
@@ -167,12 +195,13 @@ async function callOnce(model, apiKey, systemPrompt, contents) {
         generationConfig: {
           maxOutputTokens: MAX_OUTPUT_TOKENS,
           thinkingConfig: { thinkingLevel: THINKING_LEVEL },
+          ...(opts.json ? { responseMimeType: 'application/json' } : {}),
         },
       }),
       signal: controller.signal,
     });
   } catch (err) {
-    if (err.name === 'AbortError') throw new ChatError('timeout', '응답이 25초 넘게 없었어요.');
+    if (err.name === 'AbortError') throw new ChatError('timeout', `응답이 ${Math.round(timeoutMs / 1000)}초 넘게 없었어요.`);
     throw new ChatError('network', '인터넷 연결을 확인해 주세요.');
   } finally {
     clearTimeout(timer);
@@ -196,6 +225,17 @@ async function callOnce(model, apiKey, systemPrompt, contents) {
   }
   return text;
 }
+
+// 다른 모듈(textemotion.js)이 같은 모델 호출을 재사용하는 입구: 기본 모델에 한 번만(재시도·예비 모델 없음).
+// 키가 없거나 오프라인 강제면 보내지 않고 오류를 던진다. 반환: 답 텍스트
+export async function requestGeminiOnce(systemPrompt, userText, { timeoutMs = REQUEST_TIMEOUT_MS, json = false } = {}) {
+  if (isOfflineForced()) throw new ChatError('forced', '오프라인 강제(개발용)라 보내지 않았어요.');
+  const apiKey = loadApiKey();
+  if (!apiKey) throw new ChatError('nokey', '키가 없어 보내지 않았어요.');
+  return callOnce(GEMINI_MODEL, apiKey, systemPrompt, [{ role: 'user', parts: [{ text: userText }] }], { timeoutMs, json });
+}
+
+export function isOfflineForced() { return !!state.app.forceOffline; }
 
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
@@ -248,6 +288,7 @@ export async function sendChat(userText) {
     return { reply, mode: 'offline', crisis: false, suggestTool: null, notice: makeNotice(kind, noticeText) };
   };
 
+  if (isOfflineForced()) return offline('오프라인 강제(개발용) → 전송하지 않음', 'forced', '오프라인 강제 모드라 미리 쓴 답으로 답해요.');
   if (!apiKey) return offline('API 키가 없어 전송하지 않음', 'nokey', '키가 없어 오프라인 모드로 답해요.');
 
   try {

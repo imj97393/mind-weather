@@ -335,6 +335,15 @@ export function classifyWeather(em, faceMissing) {
 let pendingWeather = null;
 let pendingSince = 0;
 let affectTimer = 0;
+let rawCause = 'noData'; // 히스테리시스 전, 지금 순간의 날씨 판정 이유 (불일치 판정에서 "표정 정보 있음"을 볼 때 쓴다)
+
+// 최근 표정 V 기록: 주기(100ms)마다 EMA된 valence·arousal·확신도를 남긴다. 표정 정보가 없으면 v = null.
+// textemotion.js가 메시지를 보내는 순간 "직전 3초 평균(faceV)"을 구할 때 읽는다.
+const FACE_HISTORY_MS = 5000;
+const faceHistory = []; // { t, v, a, conf }
+
+export function getFaceHistory() { return faceHistory; }
+export function getRawWeatherCause() { return rawCause; }
 
 export function updateAffect(now = performance.now()) {
   const em = state.emotion;
@@ -358,6 +367,11 @@ export function updateAffect(now = performance.now()) {
   const faceMissing = state.app.cameraOn && !state.app.simulate && state.vision.faceDetected === false;
   const { weather, cause } = classifyWeather(em, faceMissing);
   em.ambiguousValence = cause === 'ambiguousSurprise'; // 지금 판정 기준(히스테리시스를 기다리지 않음)
+  rawCause = cause;
+
+  const usable = has && !faceMissing;
+  faceHistory.push({ t: now, v: usable ? em.valence : null, a: usable ? em.arousal : null, conf: usable ? em.confidence : null });
+  while (faceHistory.length && now - faceHistory[0].t > FACE_HISTORY_MS) faceHistory.shift();
 
   if (weather === em.weather) {
     pendingWeather = null;

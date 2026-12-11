@@ -10,6 +10,8 @@ import {
   loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE, testConnection,
 } from './chat.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
+import { analyzeMessage, textArousal, FACE_WINDOW_MS } from './textemotion.js';
+import { choosePersona } from './persona.js';
 
 const CONSENT_KEY = 'mw_consent';
 const WEATHERS = Object.keys(WEATHER_NAMES);
@@ -22,6 +24,12 @@ const WEATHER_MOODS = {
 };
 // 놀람의 쾌/불쾌 방향을 알 수 없어 안개일 때 날씨 카드 문구
 const AMBIGUOUS_SURPRISE_MOOD = '놀랐어요. 좋은 놀람인지 알려 주세요';
+// 놀람이 모호했는데 말로 방향이 정해졌을 때 (날씨는 그대로 안개, 안내 문구만 바꾼다)
+const SURPRISE_RESOLVED_MOOD = {
+  positive: '놀랐지만 말로는 좋은 놀람 같아요',
+  negative: '놀랐고, 말로는 당황스러운 쪽 같아요',
+};
+const TEXT_MARKER_SHOW_MS = 6000; // 말 마커(◆)·점선을 보여 주는 시간. 그 뒤 2초에 걸쳐 사라진다(CSS)
 
 const RENDER_INTERVAL_MS = 100; // 표정 카드는 초당 10회만 다시 그린다(프레임마다 DOM을 고치지 않음)
 
@@ -49,6 +57,7 @@ export function initUI() {
   initSimulation();
   initSensitivity();
   initChat();
+  initIncongruenceDev();
   setInterval(renderTick, RENDER_INTERVAL_MS);
   renderTick();
 }
@@ -99,7 +108,9 @@ function renderWeather() {
   put('weatherView', view, applyWeatherView);
   // 문구는 같은 안개 안에서도 이유에 따라 달라지므로 따로 그린다.
   const surprised = auto && view === 'fog' && em.weatherCause === 'ambiguousSurprise';
-  put('weatherDesc', surprised ? AMBIGUOUS_SURPRISE_MOOD : WEATHER_MOODS[view].mood,
+  let desc = WEATHER_MOODS[view].mood;
+  if (surprised) desc = SURPRISE_RESOLVED_MOOD[em.surpriseDirection] ?? AMBIGUOUS_SURPRISE_MOOD;
+  put('weatherDesc', desc,
     (t) => { $('weather-desc').textContent = t; });
   put('weatherReason', auto ? weatherReason(em) : `수동 고정 (개발용) → ${WEATHER_NAMES[state.app.manualWeather]}`,
     (t) => { $('weather-reason').textContent = t; });
@@ -330,6 +341,8 @@ function renderTick() {
   renderMap();
   renderWeather();
   renderPersona();
+  renderTextMarker();
+  renderIncongruenceAlert();
 }
 
 /* ---------- 마음 지도: 현재 위치 점 + 최근 5초 꼬리 + V·A 숫자 ----------
@@ -561,6 +574,68 @@ function applySimulation() {
   renderTick();
 }
 
+/* ---------- 말의 위치 ◆ + 보낼 때 표정 ○ + 불일치 점선 (마음 지도) ---------- */
+function renderTextMarker() {
+  const em = state.emotion;
+  const fresh = em.textV !== null && em.textMarkerAt && Date.now() - em.textMarkerAt < TEXT_MARKER_SHOW_MS;
+  const tp = em.textV === null ? null : toMap(em.textV, textArousal(em.textEmotion));
+  const fp = em.faceVAtSend === null ? null : toMap(em.faceVAtSend, em.faceAAtSend ?? 0);
+  const key = fresh ? `${em.textMarkerAt}|${tp.x.toFixed(1)},${tp.y.toFixed(1)}|${fp ? `${fp.x.toFixed(1)},${fp.y.toFixed(1)}` : '-'}|${em.isIncongruent}` : 'off';
+  put('textMarker', key, () => {
+    const g = $('va-text');
+    g.classList.toggle('is-on', fresh);
+    if (!fresh) return;
+    g.classList.toggle('is-incong', !!em.isIncongruent && !!fp);
+    $('va-text-marker').setAttribute('transform', `translate(${tp.x.toFixed(1)} ${tp.y.toFixed(1)}) rotate(45)`);
+    const ring = $('va-face-at-send');
+    ring.style.display = fp ? '' : 'none';
+    if (fp) {
+      ring.setAttribute('cx', fp.x.toFixed(1));
+      ring.setAttribute('cy', fp.y.toFixed(1));
+      const line = $('va-gap-line');
+      line.setAttribute('x1', fp.x.toFixed(1)); line.setAttribute('y1', fp.y.toFixed(1));
+      line.setAttribute('x2', tp.x.toFixed(1)); line.setAttribute('y2', tp.y.toFixed(1));
+    }
+  });
+}
+
+// 불일치 알림 한 줄 (불일치일 때만, 다음 메시지를 보낼 때까지)
+function renderIncongruenceAlert() {
+  const em = state.emotion;
+  const text = em.isIncongruent && em.faceVAtSend !== null && em.textV !== null
+    ? `표정은 ${signed(em.faceVAtSend)}, 말은 ${signed(em.textV)} — 말과 표정이 달라요`
+    : '';
+  put('incongAlert', text, (t) => {
+    $('incong-text').textContent = t;
+    $('incong-alert').hidden = !t;
+  });
+}
+
+/* ---------- 개발용: 오프라인 강제 + 불일치 시뮬레이션 ---------- */
+let caseRunning = false;
+function initIncongruenceDev() {
+  const force = $('force-offline');
+  force.checked = state.app.forceOffline;
+  force.addEventListener('change', () => { state.app.forceOffline = force.checked; });
+
+  $('incong-cases').addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('[data-preset]');
+    if (!btn || caseRunning || chatBusy) return;
+    caseRunning = true;
+    const status = $('incong-case-status');
+    setSimValues(SIM_PRESETS[btn.dataset.preset]);
+    $('sim-on').checked = true;
+    state.app.simulate = true;
+    applySimulation();
+    status.textContent = `시뮬레이션 표정을 ${FACE_WINDOW_MS / 1000 + 1}초 유지하는 중… 그다음 "${btn.dataset.say}"를 보내요.`;
+    // 이전 표정에서 EMA가 따라오는 시간(약 1초) + 직전 3초 평균이 이 표정으로 채워지는 시간
+    await new Promise((r) => { setTimeout(r, FACE_WINDOW_MS + 1000); });
+    status.textContent = `"${btn.dataset.say}" 보냄 — 마음 지도와 감정 신호 패널을 확인하세요.`;
+    await runChat(btn.dataset.say);
+    caseRunning = false;
+  });
+}
+
 /* ---------- 구름이 채팅 ----------
    화면만 다룬다. 프롬프트·API 호출은 chat.js / persona.js. API 키는 여기서 읽거나 보여 주지 않는다. */
 const TOOL_NAMES = { breathing: '호흡 가이드', naming: '감정 이름 붙이기', music: '음악 분위기', cheer: '응원 문구' };
@@ -622,6 +697,10 @@ async function runChat(text) {
   scrollChat();
 
   try {
+    // 전송하는 순간의 표정(직전 3초)과 글 감정으로 불일치를 판정한 뒤 답을 만든다
+    await analyzeMessage(text, renderTick); // 사전 결과로 바로 그리고, Gemini가 오면 다시 그린다
+    state.emotion.persona = choosePersona(); // 불일치면 깊은 공감형으로 배지도 바로 바꾼다
+    renderTick();
     const res = await sendChat(text);
     typing.remove();
     if (res.notice) addMsg('notice', res.notice);
@@ -681,6 +760,15 @@ function renderSignals() {
     ['페르소나', s.persona],
     ['대화 단계', `${s.conversationStage} (${s.userTurns}번째 말)`],
     ['글 키워드', s.textCategory],
+    ['텍스트 감정', `${s.textEmotion} (textValence ${s.textValence})`],
+    ['OCC 유형', s.occType],
+    ['텍스트 출처', `${s.textSource}${s.textNote ? ` · ${s.textNote}` : ''}`],
+    ['텍스트 근거', s.textReason],
+    ['표정 V (보낼 때 3초 평균)', s.faceVAtSend],
+    ['말 V', s.textV],
+    ['차이 |faceV−textV|', s.incongruenceGap],
+    ['불일치', s.incongruent ? '예 (깊은 공감형)' : '아니오'],
+    ['판정 이유', s.incongruenceReason],
   ];
   const list = $('signals-list');
   list.replaceChildren(...rows.flatMap(([k, v]) => {

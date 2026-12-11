@@ -16,6 +16,13 @@ const MODE_NAMES = { weather: '마음 날씨', focus: '집중 모드', tools: '�
 /* ---------- 페르소나 표 (사용자 설계: 날씨 → 말투와 속도만) ----------
    페르소나는 "어떻게 말할지"만 정한다. 무엇을 말할지(공부로 이끌지 등)는 대화 단계 규칙이 정한다. */
 export const PERSONAS = {
+  // 불일치(isIncongruent)일 때 날씨 페르소나보다 먼저 쓴다 (사용자 설계: 다름을 지적하지 않고 먼저 안아 주기)
+  deep: {
+    name: '깊은 공감형',
+    weather: null,
+    tone: '천천히, 부드럽게 말한다. 먼저 사용자의 말을 그대로 받아 안아 준 뒤, 표정과 다른 점은 "~해 보이기도 해요"처럼 단정 없이 살짝만 언급하고, 둘 다 진짜일 수 있다고 인정한다. 마지막에 어떤 마음이 더 큰지 묻는다. 예: "말씀은 기쁘다고 하시는데 표정은 조금 지쳐 보이기도 해요. 둘 다 진짜일 수 있어요. 어떤 마음이 더 큰지 궁금해요."',
+    avoid: '"표정이랑 말이 다르네요", "거짓말", "솔직하게 말해 보세요", "사실은 ~하시죠?"처럼 다름을 지적·추궁하는 말, 억지로 "괜찮아요"라고 하기, 진단',
+  },
   coach: {
     name: '차분한 코치형',
     weather: 'storm',
@@ -51,7 +58,9 @@ export const PERSONAS = {
 const WEATHER_TO_PERSONA = { storm: 'coach', rain: 'comfort', breeze: 'focus', sunny: 'energy', fog: 'explorer' };
 
 // 날씨(히스테리시스를 거친 확정 날씨)로 페르소나를 고른다. 안개는 원인과 상관없이 탐색형.
+// 불일치(메시지를 보낼 때 판정)면 깊은 공감형이 날씨보다 우선한다.
 export function choosePersona(em = state.emotion) {
+  if (em.isIncongruent) return 'deep';
   return WEATHER_TO_PERSONA[em.weather] ?? 'explorer';
 }
 
@@ -142,8 +151,10 @@ export function startTrendTracker() {
 }
 
 /* ---------- 프롬프트에 넣을 변수 묶음 (패널 표시와 프롬프트가 같은 값을 쓰게 한 번에 만든다) ---------- */
+const TEXT_SOURCE_NAMES = { dict: '사전', gemini: 'Gemini' };
+
 const fmtSigned = (x) => {
-  if (x === null || !Number.isFinite(x)) return UNKNOWN;
+  if (x === null || x === undefined || !Number.isFinite(x)) return UNKNOWN;
   const r = Math.round(x * 100) / 100; // −0.00이 나오지 않게 반올림 후 부호를 정한다
   if (r === 0) return '0.00';
   return `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(2)}`;
@@ -170,14 +181,26 @@ export function collectSignals(em = state.emotion, convo = analyzeConversation()
     textCategory: convo.category.name,
     textCategoryKey: convo.category.key,
     suggestionAllowed: convo.suggestionAllowed,
-    // 아직 구현 전인 값: 자리만 둔다 (집중 모드·텍스트 감정·불일치 단계에서 연결)
+    // 텍스트 감정과 불일치 (textemotion.js가 메시지를 보낼 때 채움)
+    textEmotion: em.textEmotion ?? UNKNOWN,
+    textValence: fmtSigned(em.textValence),
+    occType: em.occType ?? UNKNOWN,
+    textSource: TEXT_SOURCE_NAMES[state.text?.source] ?? UNKNOWN,
+    textReason: state.text?.reason ?? UNKNOWN,
+    textNote: state.text?.note ?? '',
+    isIncongruent: em.isIncongruent ? 'true' : 'false',
+    incongruent: !!em.isIncongruent,
+    incongruenceGap: em.incongruenceGap === null || em.incongruenceGap === undefined ? UNKNOWN : em.incongruenceGap.toFixed(2),
+    faceVAtSend: fmtSigned(em.faceVAtSend),
+    textV: fmtSigned(em.textV),
+    textVNum: em.textV,
+    incongruenceReason: em.incongruenceReason ?? UNKNOWN,
+    surpriseDirection: em.surpriseDirection,
+    // 아직 구현 전인 값: 자리만 둔다 (집중 모드 단계에서 연결)
     focusState: UNKNOWN,
     focusScore: UNKNOWN,
     confusion: UNKNOWN,
     riskScore: UNKNOWN,
-    textEmotion: UNKNOWN,
-    occType: UNKNOWN,
-    isIncongruent: UNKNOWN,
   };
 }
 
@@ -197,8 +220,8 @@ export function buildSystemPrompt(s = collectSignals()) {
     `- Valence ${s.valence}, Arousal ${s.arousal} → 마음 날씨: ${s.weather}`,
     `- 놀람의 쾌/불쾌 방향 모호(ambiguousValence): ${s.ambiguousValence ? '예' : '아니오'}`,
     `- 공부 상태: ${s.focusState}, 집중도 ${s.focusScore}, 혼란 신호 ${s.confusion}, 포기 위험 ${s.riskScore}, 현재 모드: ${s.mode}`,
-    `- 텍스트 감정: ${s.textEmotion} (OCC: ${s.occType}), 글 키워드 간이 분류: ${s.textCategory}`,
-    `- 표정-텍스트 불일치: ${s.isIncongruent}`,
+    `- 텍스트 감정 textEmotion: ${s.textEmotion}, textValence: ${s.textValence}, occType(OCC 평가): ${s.occType} (출처: ${s.textSource}), 글 키워드 간이 분류: ${s.textCategory}`,
+    `- 표정-텍스트 불일치 isIncongruent: ${s.isIncongruent}, incongruenceGap: ${s.incongruenceGap} (전송 직전 3초 표정 V ${s.faceVAtSend} vs 말 V ${s.textV}; 판정: ${s.incongruenceReason})`,
     `- 최근 30초 쾌(V) 변화: ${s.trend}`,
     `[대화 단계] conversationStage: ${s.conversationStage} (사용자 ${s.userTurns}번째 말)`,
     `- ${STAGE_GUIDE[s.stageKey]}`,
@@ -210,7 +233,19 @@ export function buildSystemPrompt(s = collectSignals()) {
     `- 쓰지 말 것: ${p.avoid}`,
   ];
 
-  if (s.ambiguousValence) {
+  if (s.incongruent) {
+    lines.push(
+      '[불일치 지침 — 이번 답에서 가장 먼저 지킨다] 사용자의 말과 표정이 다르게 읽혔다(표시 규칙: 사람은 감정을 숨기거나 다르게 말하기도 한다).',
+      '- 사용자의 말을 우선하되, 표정과 다름을 단정 없이 부드럽게 언급하고("~해 보이기도 해요"), 어떤 마음이 큰지 묻는다.',
+      '- 다름을 지적하거나 캐묻지 않는다. 둘 다 진짜일 수 있다고 먼저 인정한다.',
+      '- 억지로 괜찮다고 하지 않는다("괜찮아질 거예요", "다 잘될 거예요" 금지). 진단 금지.',
+    );
+  }
+  if (s.ambiguousValence && s.surpriseDirection) {
+    lines.push(
+      `[놀람 확인] 표정은 놀람인데 좋고 싫음이 모호했다. 사용자의 말로 보면 ${s.surpriseDirection === 'positive' ? '좋은 놀람' : '당황스러운 놀람'} 쪽이다. 다시 묻지 말고 그 방향에 맞춰 반응한다.`,
+    );
+  } else if (s.ambiguousValence) {
     lines.push(
       '[놀람 확인] 표정은 놀람인데 좋은 놀람인지 당황한 것인지 알 수 없다. 사용자의 말에서 답을 알 수 없고 아직 묻지 않았다면 이렇게 되묻는다: "놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?" 답을 들은 뒤에는 그 답에 맞춰 이어 간다.',
     );
