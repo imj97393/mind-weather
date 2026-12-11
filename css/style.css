@@ -621,6 +621,58 @@ body.weather-fog { --blur: 18px; }
 .card--placeholder .card-title { font-family: var(--font-brand); font-size: 1.6rem; font-weight: 400; }
 .placeholder-text { margin: 0; color: var(--ink-soft); }
 
+/* ---------- 마음 일지 ---------- */
+.journal-privacy {
+  margin: 0 0 12px; padding: 10px 14px; border-radius: 14px;
+  background: var(--card-bg); border: 1px solid var(--card-border); color: var(--ink);
+  font-size: 0.88rem;
+}
+.journal-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.journal-toolbar .dev-buttons { margin-top: 0; }
+.journal-range .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.journal-demo-badge {
+  padding: 3px 10px; border-radius: 999px; background: #7a5cc4; color: #fff;
+  font-size: 0.78rem; font-weight: 700;
+}
+.journal-status { min-height: 1.3em; margin: 6px 0 10px; color: var(--sky-ink); font-size: 0.85rem; }
+.journal-summary { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
+.sum-card {
+  display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 16px;
+  background: var(--card-bg); border: 1px solid var(--card-border); color: var(--ink);
+  -webkit-backdrop-filter: blur(var(--blur)); backdrop-filter: blur(var(--blur));
+}
+.sum-label { font-size: 0.8rem; color: var(--ink-soft); }
+.sum-value { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.sum-note { margin: 0; font-size: 0.78rem; color: var(--ink-soft); line-height: 1.45; }
+.journal-line-card { margin-bottom: 16px; color: var(--ink); }
+.journal-legend { font-size: 0.8rem; color: var(--ink-soft); }
+.journal-line-wrap { position: relative; height: 300px; }
+.journal-chart-error { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--inner-bg); color: var(--ink); font-size: 0.85rem; }
+.journal-grid { display: grid; grid-template-columns: 1fr 1.6fr; gap: 16px; color: var(--ink); }
+.journal-donut-wrap { position: relative; height: 240px; }
+.journal-donut-empty {
+  position: absolute; inset: 0; display: grid; place-items: center; margin: 0;
+  color: var(--ink-soft); font-size: 0.85rem; pointer-events: none;
+}
+.effect-scroll { max-height: 260px; overflow: auto; }
+.effect-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; font-variant-numeric: tabular-nums; }
+.effect-table th, .effect-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.effect-table th { position: sticky; top: 0; background: var(--solid); font-weight: 700; }
+.effect-table tr.is-demo td { color: var(--ink-soft); font-style: italic; }
+.effect-up { color: #1f8a4c; font-weight: 700; }
+.effect-down { color: #c2412d; font-weight: 700; }
+.effect-same { font-weight: 500; }
+body.weather-storm .effect-up { color: #6fe09b; }
+body.weather-storm .effect-down { color: #ff9a85; }
+.effect-empty { margin: 8px 0 0; color: var(--ink-soft); font-size: 0.85rem; }
+.effect-empty[hidden] { display: none; }
+.effect-caveat { margin: 0; font-size: 0.74rem; color: var(--ink-soft); }
+@media (max-width: 960px) {
+  .journal-summary { grid-template-columns: repeat(2, 1fr); }
+  .journal-grid { grid-template-columns: 1fr; }
+  .journal-line-wrap { height: 240px; }
+}
+
 /* 개발용 패널 */
 .dev-panel {
   margin-top: 20px; padding: 10px 14px; border-radius: 14px;

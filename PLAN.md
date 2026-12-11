@@ -114,8 +114,9 @@
 - **감정 전염(골먼):** 캐릭터 "구름이"와 챗봇은 사용자보다 **조금 더 안정적이고 긍정적인 표정·말투**로 반응해 사용자를 그쪽으로 이끈다(무리하게 밝지 않게).
 
 ### 3.7 Affective Loop (피카드의 감성 컴퓨팅: 인식 → 표현 → 반응 → 다시 인식)
-- 1초마다 `{t, emotion, valence, arousal, confidence, focusState, mode, tool}` 기록
-- 도구 사용 시: 사용 전 10초 평균과 사용 후 10초 평균 V/A를 비교해 Δ 표시
+- 1초마다 `{t, emotion, valence, arousal, confidence, weather, focusState, focusScore, riskScore, mode, event}` 기록(브라우저 메모리에만, 최대 3시간). 표정 정보가 없으면 valence는 null
+- 이벤트: `incongruence`, `chat`(글 감정·V만, 글 내용은 저장 안 함), `reply`, `tool`, `weatherChange`, `baseline`
+- 구름이 답변·도구 종료 시: 직전 10초 평균 V와 직후 10초 평균 V를 비교해 Δ 표시(유효 샘플 5개 미만이면 측정 불가, ±0.05 이내는 비슷)
 - 타임라인 그래프에 대화·도구·모드 전환 시점을 표시
 
 ## 4. 동적 System Prompt (기획서 3장에 원문 게재)

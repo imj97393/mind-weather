@@ -12,6 +12,7 @@ import {
 import { startCamera, stopCamera, recalibrate } from './vision.js';
 import { analyzeMessage, textArousal, FACE_WINDOW_MS } from './textemotion.js';
 import { choosePersona } from './persona.js';
+import { recordEvent, EVENT, showJournal } from './timeline.js';
 
 const CONSENT_KEY = 'mw_consent';
 const WEATHERS = Object.keys(WEATHER_NAMES);
@@ -87,6 +88,7 @@ export function setMode(mode) {
   document.querySelectorAll('.mode-panel').forEach((panel) => {
     panel.hidden = panel.id !== `mode-${mode}`;
   });
+  if (mode === 'timeline') showJournal(); // 패널이 보인 뒤에 그려야 차트 크기가 맞는다
 }
 
 /* ---------- 날씨 배경 ----------
@@ -705,12 +707,14 @@ async function runChat(text) {
   try {
     // 전송하는 순간의 표정(직전 3초)과 글 감정으로 불일치를 판정한 뒤 답을 만든다
     await analyzeMessage(text, renderTick); // 사전 결과로 바로 그리고, Gemini가 오면 다시 그린다
+    logChatEvents(); // 마음 일지: 글 내용은 빼고 글 감정·V, 불일치 유형만 남긴다
     state.emotion.persona = choosePersona(); // 불일치면 깊은 공감형으로 배지도 바로 바꾼다
     renderTick();
     const res = await sendChat(text);
     typing.remove();
     if (res.notice) addMsg('notice', res.notice);
     const bot = addMsg('bot', res.reply);
+    recordEvent(EVENT.REPLY, { persona: state.emotion.persona, mode: res.mode }); // 10초 뒤 전후 Δ가 채워진다
     if (res.suggestTool && TOOL_NAMES[res.suggestTool]) {
       const tag = document.createElement('span');
       tag.className = 'chat-tag';
@@ -724,6 +728,17 @@ async function runChat(text) {
   } finally {
     setChatBusy(false);
     renderSignals();
+  }
+}
+
+// 마음 일지 기록: 최종 판정(Gemini가 덮어쓴 뒤)을 남긴다. 사용자가 쓴 글 자체는 넘기지 않는다
+function logChatEvents() {
+  const em = state.emotion;
+  recordEvent(EVENT.CHAT, { textEmotion: em.textEmotion, textV: em.textValence, source: state.text.source });
+  if (em.isIncongruent) {
+    recordEvent(EVENT.INCONGRUENCE, {
+      type: em.incongruenceType, gap: em.incongruenceGap, faceV: em.faceVAtSend, textV: em.textV,
+    });
   }
 }
 

@@ -7,6 +7,7 @@ import {
   blendshapesToAU, Calibrator, correctAU, smoothAU, scoreEmotions, analyzeScores,
   setEmotion, clearEmotion,
 } from './emotion.js';
+import { recordEvent, EVENT } from './timeline.js';
 
 // 버전을 고정한다. 바꿀 때는 이 한 줄만 고치면 된다.
 const MP_VERSION = '1.3.0';
@@ -215,7 +216,8 @@ function modelErrorMessage(err) {
 }
 
 /* ---------- 기준선 ---------- */
-function startCalibration() {
+function startCalibration(reason = 'cameraStart') {
+  recordEvent(EVENT.BASELINE, { reason }); // 마음 일지: 기준선을 (다시) 맞춘 시점
   calibrator.reset();
   smoothed = null;
   state.vision.calibProgress = 0;
@@ -225,7 +227,7 @@ function startCalibration() {
 
 export function recalibrate() {
   if (!state.app.cameraOn || !landmarker) return;
-  startCalibration();
+  startCalibration('manual');
 }
 
 /* ---------- 감지 루프 ---------- */

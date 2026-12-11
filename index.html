@@ -10,6 +10,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <!-- Chart.js (마음 일지 그래프): 버전 고정 + 무결성 해시. 못 불러와도 나머지 화면은 동작한다 -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js" integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE" crossorigin="anonymous" defer></script>
   <script type="module" src="js/main.js"></script>
 </head>
 <body class="weather-fog">
@@ -290,10 +292,71 @@
 
     <!-- ④ 마음 일지 -->
     <section class="mode-panel" id="mode-timeline" role="tabpanel" aria-labelledby="tab-timeline" hidden>
-      <div class="card card--placeholder">
-        <h2 class="card-title">마음 일지</h2>
-        <p class="placeholder-text">준비 중</p>
+      <p class="journal-privacy" role="note">🔒 이 기록은 이 브라우저 안에만 있고, 새로고침하면 사라져요. 영상과 대화 내용은 저장하지 않아요.</p>
+
+      <div class="journal-toolbar">
+        <div class="dev-buttons journal-range" id="journal-range" role="group" aria-label="보기 범위">
+          <button type="button" class="btn btn--ghost btn--small" data-range="recent" aria-pressed="true">최근 5분</button>
+          <button type="button" class="btn btn--ghost btn--small" data-range="all" aria-pressed="false">전체</button>
+        </div>
+        <span class="journal-demo-badge" id="journal-demo-badge" hidden>데모 기록 포함</span>
+        <div class="dev-buttons journal-actions">
+          <button type="button" class="btn btn--primary btn--small" id="journal-export">CSV로 내보내기</button>
+          <button type="button" class="btn btn--ghost btn--small" id="journal-clear">기록 모두 지우기</button>
+        </div>
       </div>
+      <p class="journal-status" id="journal-status" role="status" aria-live="polite"></p>
+
+      <div class="journal-summary">
+        <div class="sum-card"><span class="sum-label">세션 시간</span><b class="sum-value" id="sum-span">—</b><span class="sum-note">페이지를 연 뒤부터 1초마다 기록했어요.</span></div>
+        <div class="sum-card"><span class="sum-label">평균 쾌·각성</span><b class="sum-value" id="sum-va">—</b><span class="sum-note" id="sum-va-note"></span></div>
+        <div class="sum-card"><span class="sum-label">가장 길었던 날씨</span><b class="sum-value" id="sum-weather">—</b><span class="sum-note" id="sum-weather-note"></span></div>
+        <div class="sum-card"><span class="sum-label">쾌 추세</span><b class="sum-value" id="sum-trend">—</b><span class="sum-note" id="sum-trend-note"></span></div>
+        <div class="sum-card"><span class="sum-label">불일치 감지</span><b class="sum-value" id="sum-incong">0번</b><span class="sum-note" id="sum-incong-note"></span></div>
+      </div>
+
+      <article class="card journal-line-card" aria-labelledby="journal-line-title">
+        <div class="card-head">
+          <h2 class="card-title" id="journal-line-title">마음의 흐름 (쾌·각성)</h2>
+          <span class="journal-legend" aria-hidden="true">🎭 불일치 · 💬 대화 · 🔧 도구 · 배경색 = 날씨</span>
+        </div>
+        <p class="journal-chart-error" id="journal-chart-error" role="status" hidden></p>
+        <div class="journal-line-wrap">
+          <canvas id="journal-line" role="img" aria-label="시간에 따른 쾌(V)와 각성(A) 그래프. 배경색은 그때의 날씨, 아이콘은 대화·불일치·도구 시점"></canvas>
+        </div>
+      </article>
+
+      <div class="journal-grid">
+        <article class="card" aria-labelledby="journal-donut-title">
+          <h2 class="card-title" id="journal-donut-title">날씨별 시간</h2>
+          <div class="journal-donut-wrap">
+            <canvas id="journal-donut" role="img" aria-label="이번 세션에서 날씨별로 머문 시간의 비율"></canvas>
+            <p class="journal-donut-empty" id="journal-donut-empty">표정 기록이 쌓이면 보여요.</p>
+          </div>
+          <p class="sum-note">표정이 기록된 시간만 셌어요.</p>
+        </article>
+
+        <article class="card" aria-labelledby="effect-title">
+          <h2 class="card-title" id="effect-title">구름이 반응 효과</h2>
+          <p class="sum-note">구름이가 답하거나 도구가 끝난 시점의 직전 10초와 직후 10초 쾌(V) 평균을 비교해요.</p>
+          <div class="effect-scroll">
+            <table class="effect-table">
+              <thead><tr><th scope="col">시간</th><th scope="col">반응</th><th scope="col">직전 V</th><th scope="col">직후 V</th><th scope="col">Δ</th><th scope="col">해석</th></tr></thead>
+              <tbody id="effect-body"></tbody>
+            </table>
+            <p class="effect-empty" id="effect-empty">아직 구름이 반응이 없어요. 마음 날씨 탭에서 구름이와 대화해 보세요.</p>
+          </div>
+          <p class="effect-caveat">이 기록은 표정으로 계산한 대략적인 변화이며 인과관계를 의미하지 않아요.</p>
+        </article>
+      </div>
+
+      <details class="dev-panel">
+        <summary>개발용: 데모 로그 (인터넷·카메라 없이 그래프 확인)</summary>
+        <div class="dev-buttons">
+          <button type="button" class="btn btn--ghost btn--small" id="journal-demo">데모 로그 채우기 (5분)</button>
+        </div>
+        <p class="sim-help">햇살 → 산들바람 → 비 → 폭풍 → 안개로 이어지는 가짜 기록을 지금 기록 뒤에 붙여요. 불일치 2번, 대화 3번, 호흡 도구 1번이 들어 있어요. "데모" 표시가 붙고 CSV로는 내보내지 않아요.</p>
+      </details>
     </section>
   </main>
 
