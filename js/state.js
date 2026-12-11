@@ -19,7 +19,8 @@ export const state = {
     textValence: null,
     occType: null,
     isIncongruent: false,
-    persona: null,
+    persona: null,             // coach | comfort | focus | energy | explorer (persona.js가 1초마다 날씨로 정함)
+    trend: null,               // 최근 30초 쾌(V) 추세: up | down | flat, 표본이 부족하면 null
   },
 
   // 카메라·얼굴 인식 진행 상황 (vision.js가 쓰고, ui.js가 읽어 안내 문구를 그린다)

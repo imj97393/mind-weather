@@ -166,15 +166,32 @@
         </article>
 
         <article class="card card--chat" aria-labelledby="chat-title">
-          <h2 class="card-title" id="chat-title">공부 메이트 구름이</h2>
-          <div class="chat-log" id="chat-log" aria-live="polite">
-            <p class="chat-msg chat-msg--bot">안녕, 오늘 공부는 어떻게 시작해 볼까? (대화 기능은 준비 중이에요)</p>
+          <div class="card-head">
+            <h2 class="card-title" id="chat-title">공부 메이트 구름이</h2>
+            <span class="persona-badge" id="persona-badge" aria-live="polite">지금 모드: <b id="persona-name">질문으로 확인하는 탐색형</b></span>
           </div>
-          <form class="chat-form" id="chat-form">
+          <div class="chat-log" id="chat-log" aria-live="polite">
+            <p class="chat-msg chat-msg--bot">안녕하세요, 저는 공부 메이트 구름이예요. 오늘 공부는 어떻게 시작해 볼까요?</p>
+          </div>
+          <form class="chat-form" id="chat-form" autocomplete="off">
             <label for="chat-input" class="sr-only">메시지</label>
-            <input type="text" id="chat-input" class="chat-input" placeholder="준비 중이에요" disabled>
-            <button type="submit" class="btn btn--primary btn--small" disabled>보내기</button>
+            <input type="text" id="chat-input" class="chat-input" placeholder="구름이에게 말해 보세요" title="Enter로 보내기" maxlength="500">
+            <button type="submit" class="btn btn--primary btn--small" id="chat-send">보내기</button>
           </form>
+          <p class="privacy-note">🔒 표정은 내 컴퓨터에서만 처리되고, AI에는 계산된 숫자(감정·쾌/각성)와 입력한 글만 전송돼요.</p>
+          <details class="signals" id="signals">
+            <summary>이번 답변에 쓰인 감정 신호</summary>
+            <p class="signals-empty" id="signals-empty">아직 보낸 메시지가 없어요.</p>
+            <div id="signals-body" hidden>
+              <p class="signals-meta" id="signals-meta"></p>
+              <dl class="signals-list" id="signals-list"></dl>
+              <div class="signals-prompt-head">
+                <span>System Prompt 전문</span>
+                <button type="button" class="btn btn--ghost btn--small" id="signals-copy">복사</button>
+              </div>
+              <pre class="signals-prompt" id="signals-prompt"></pre>
+            </div>
+          </details>
         </article>
       </div>
 

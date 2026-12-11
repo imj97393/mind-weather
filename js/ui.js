@@ -6,7 +6,9 @@ import {
   analyzeScores, setEmotion, clearEmotion, getSensitivity, setSensitivity, toDisplayProb,
   WEATHER_HOLD_SECONDS,
 } from './emotion.js';
-import { loadApiKey, isKeyRemembered, saveApiKey, clearApiKey } from './chat.js';
+import {
+  loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE,
+} from './chat.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
 
 const CONSENT_KEY = 'mw_consent';
@@ -46,6 +48,7 @@ export function initUI() {
   initMap();
   initSimulation();
   initSensitivity();
+  initChat();
   setInterval(renderTick, RENDER_INTERVAL_MS);
   renderTick();
 }
@@ -326,6 +329,7 @@ function renderTick() {
   renderEmotion();
   renderMap();
   renderWeather();
+  renderPersona();
 }
 
 /* ---------- 마음 지도: 현재 위치 점 + 최근 5초 꼬리 + V·A 숫자 ----------
@@ -555,4 +559,144 @@ function applySimulation() {
   const scores = Object.fromEntries(EMOTIONS.map((e) => [e, Number(simInputs[e].value)]));
   setEmotion(analyzeScores(scores), 'sim');
   renderTick();
+}
+
+/* ---------- 구름이 채팅 ----------
+   화면만 다룬다. 프롬프트·API 호출은 chat.js / persona.js. API 키는 여기서 읽거나 보여 주지 않는다. */
+const TOOL_NAMES = { breathing: '호흡 가이드', naming: '감정 이름 붙이기', music: '음악 분위기', cheer: '응원 문구' };
+let chatBusy = false;
+let shownPersona = null;
+let badgeTimer = 0;
+
+function initChat() {
+  const form = $('chat-form');
+  const input = $('chat-input');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); // Enter도 submit으로 들어온다
+    const text = input.value.trim();
+    if (!text || chatBusy) return;
+    input.value = '';
+    await runChat(text);
+    input.focus();
+  });
+  $('signals-copy').addEventListener('click', copyPrompt);
+}
+
+function addMsg(kind, text) {
+  const p = document.createElement('p');
+  p.className = `chat-msg chat-msg--${kind}`;
+  p.textContent = text; // 답은 텍스트로만 넣는다(HTML 해석 안 함)
+  $('chat-log').append(p);
+  scrollChat();
+  return p;
+}
+
+function scrollChat() {
+  const log = $('chat-log');
+  log.scrollTop = log.scrollHeight;
+}
+
+function setChatBusy(on) {
+  chatBusy = on;
+  $('chat-send').disabled = on;
+  $('chat-input').setAttribute('aria-busy', String(on));
+}
+
+async function runChat(text) {
+  addMsg('user', text);
+  setChatBusy(true);
+  const typing = document.createElement('p');
+  typing.className = 'chat-msg chat-msg--bot chat-typing';
+  typing.setAttribute('aria-label', '구름이가 답을 쓰는 중');
+  typing.innerHTML = '<span></span><span></span><span></span>';
+  $('chat-log').append(typing);
+  scrollChat();
+
+  try {
+    const res = await sendChat(text);
+    typing.remove();
+    if (res.notice) addMsg('notice', res.notice);
+    const bot = addMsg('bot', res.reply);
+    if (res.suggestTool && TOOL_NAMES[res.suggestTool]) {
+      const tag = document.createElement('span');
+      tag.className = 'chat-tag';
+      tag.textContent = `추천 도구: ${TOOL_NAMES[res.suggestTool]} (마음 쉼터에서 준비 중)`;
+      bot.append(tag);
+    }
+    if (res.crisis) addMsg('safety', CRISIS_MESSAGE);
+  } catch {
+    typing.remove();
+    addMsg('notice', '답을 만드는 중에 문제가 생겼어요. 다시 보내 주세요.');
+  } finally {
+    setChatBusy(false);
+    renderSignals();
+  }
+}
+
+/* 페르소나 배지: 바뀔 때만 살짝 사라졌다가 새 이름으로 나타난다 */
+function renderPersona() {
+  const key = state.emotion.persona;
+  if (!key || key === shownPersona) return;
+  const first = shownPersona === null;
+  shownPersona = key;
+  const badge = $('persona-badge');
+  if (first || reducedMotion.matches) {
+    $('persona-name').textContent = personaName(key);
+    return;
+  }
+  clearTimeout(badgeTimer);
+  badge.classList.add('is-changing');
+  badgeTimer = setTimeout(() => {
+    $('persona-name').textContent = personaName(shownPersona);
+    badge.classList.remove('is-changing');
+  }, 350);
+}
+
+/* 이번 답변에 쓰인 감정 신호: 마지막 요청의 변수값 + System Prompt 전문 (API 키는 lastRequest에 들어 있지 않다) */
+function renderSignals() {
+  const req = getLastRequest();
+  if (!req) return;
+  $('signals-empty').hidden = true;
+  $('signals-body').hidden = false;
+  const time = req.at.toLocaleTimeString('ko-KR', { hour12: false });
+  $('signals-meta').textContent = `${time} · ${req.mode === 'online' ? '온라인' : '오프라인'} · ${req.note}`;
+  const s = req.signals;
+  const rows = [
+    ['감정', s.currentEmotion],
+    ['확신도', s.confidence],
+    ['쾌(V)', s.valence],
+    ['각성(A)', s.arousal],
+    ['날씨', s.weather],
+    ['놀람 방향 모호', s.ambiguousValence ? '예' : '아니오'],
+    ['최근 30초 V', s.trend],
+    ['페르소나', s.persona],
+  ];
+  const list = $('signals-list');
+  list.replaceChildren(...rows.flatMap(([k, v]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = k;
+    const dd = document.createElement('dd');
+    dd.textContent = v;
+    return [dt, dd];
+  }));
+  $('signals-prompt').textContent = req.systemPrompt;
+}
+
+async function copyPrompt() {
+  const req = getLastRequest();
+  const btn = $('signals-copy');
+  if (!req) return;
+  try {
+    await navigator.clipboard.writeText(req.systemPrompt);
+    btn.textContent = '복사됨';
+  } catch {
+    // 클립보드 권한이 없으면 전문을 선택해 두어 Ctrl+C로 복사하게 한다
+    const range = document.createRange();
+    range.selectNodeContents($('signals-prompt'));
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    btn.textContent = 'Ctrl+C로 복사';
+  }
+  setTimeout(() => { btn.textContent = '복사'; }, 1500);
 }

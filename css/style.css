@@ -540,6 +540,63 @@ body.weather-fog { --blur: 18px; }
   background: var(--solid); color: var(--ink);
 }
 
+.chat-msg { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.chat-msg--notice {
+  align-self: center; max-width: 95%; padding: 6px 12px;
+  background: transparent; border: 1px dashed var(--line); border-radius: 10px;
+  font-size: 0.8rem; color: var(--ink-soft); text-align: center;
+}
+.chat-msg--safety { align-self: stretch; max-width: none; background: #fff4d6; color: #4a3500; border: 1px solid #e8c15a; }
+.chat-tag { display: block; margin-top: 4px; font-size: 0.72rem; color: var(--ink-soft); }
+.chat-form .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* 로딩 점 (구름이가 생각하는 중) */
+.chat-typing { display: inline-flex; gap: 5px; align-items: center; padding: 12px 16px; }
+.chat-typing span {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--ink-soft);
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+.chat-typing span:nth-child(2) { animation-delay: 0.15s; }
+.chat-typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typing-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+
+/* 페르소나 배지 */
+.card--chat .card-head { flex-wrap: wrap; align-items: center; }
+.persona-badge {
+  padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; white-space: nowrap;
+  background: var(--inner-bg); border: 1px solid var(--line); color: var(--ink-soft);
+  transition: opacity 0.35s ease, transform 0.35s ease, background-color 0.6s ease;
+}
+.persona-badge b { color: var(--ink); font-weight: 700; }
+.persona-badge.is-changing { opacity: 0; transform: translateY(-3px); }
+
+/* 개인정보 안내 (항상 보임) */
+.privacy-note { margin: 0; font-size: 0.78rem; color: var(--ink-soft); word-break: keep-all; }
+
+/* 이번 답변에 쓰인 감정 신호 */
+.signals { padding: 8px 10px; border-radius: 12px; background: var(--inner-bg); font-size: 0.82rem; }
+.signals summary { cursor: pointer; font-weight: 500; }
+.signals-empty, .signals-meta { margin: 8px 0 0; color: var(--ink-soft); }
+.signals-list {
+  display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+.signals-list dt { color: var(--ink-soft); }
+.signals-list dd { margin: 0; font-weight: 500; }
+.signals-prompt-head { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+.signals-prompt {
+  margin: 6px 0 0; max-height: 260px; overflow: auto; padding: 10px;
+  border-radius: 10px; background: var(--solid); color: var(--ink);
+  font-size: 0.74rem; line-height: 1.5; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-typing span { animation: none; opacity: 0.7; }
+  .persona-badge { transition: none; }
+}
+
 /* 준비 중 모드 */
 .card--placeholder { min-height: 320px; align-items: center; justify-content: center; text-align: center; }
 .card--placeholder .card-title { font-family: var(--font-brand); font-size: 1.6rem; font-weight: 400; }

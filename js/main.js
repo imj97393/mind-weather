@@ -2,7 +2,9 @@
 import { initVision } from './vision.js';
 import { initUI } from './ui.js';
 import { startAffectLoop } from './emotion.js';
+import { startTrendTracker } from './persona.js';
 
 initVision();
 startAffectLoop(); // V-A·날씨 계산 (100ms마다)
+startTrendTracker(); // 최근 30초 V 추세·페르소나 (1초마다)
 initUI();
