@@ -2,6 +2,9 @@
 course_materials/
 notes/course_summary.md
 
+# 스크린샷 (얼굴 이미지, 공개 금지)
+docs/
+
 # 비밀 정보
 .env
 *.key
