@@ -2,15 +2,18 @@
 // API 키는 코드에 넣지 않는다. 화면에서 입력 → sessionStorage(기본) 또는 localStorage(사용자 선택).
 // 키는 요청 헤더(x-goog-api-key)에만 쓰고, 콘솔·화면·패널에 절대 내보내지 않는다.
 // 서버로 가는 것: 동적 System Prompt(감정 숫자 변수) + 사용자가 쓴 글 + 구름이의 이전 답. 영상·이미지·랜드마크는 보내지 않는다.
-import { collectSignals, buildSystemPrompt, PERSONAS } from './persona.js';
+import { collectSignals, buildSystemPrompt, analyzeConversation, PERSONAS } from './persona.js';
 
 /* ==================== 설정 상수 ==================== */
-// 모델 이름은 이 상수 하나로 관리한다. 2026-12-12 공식 문서(ai.google.dev → aistudio.google.com/docs/models)에서
-// 최신 Stable Flash 계열로 확인한 이름.
-export const GEMINI_MODEL = 'gemini-3.8-flash';
+// 모델 이름은 이 상수로만 관리한다. 2026-12-12 공식 문서(ai.google.dev → aistudio.google.com/docs/models)에서 확인.
+export const GEMINI_MODEL = 'gemini-3.8-flash';    // 기본: 최신 Stable Flash
+export const FALLBACK_MODEL = 'gemini-3.6-flash';  // 예비: 같은 문서의 이전 세대 Stable Flash
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const HISTORY_TURNS = 6;          // 최근 대화 6턴(사용자·구름이 한 쌍 = 1턴)을 함께 보낸다
-const REQUEST_TIMEOUT_MS = 25000;
+const REQUEST_TIMEOUT_MS = 25000; // 요청 한 번의 대기 시간
+const RETRY_DELAYS_MS = [1000, 2000]; // 500/503/429면 1초, 2초 쉬고 최대 2번 다시 시도
+const RETRY_STATUS = [429, 500, 503];
+const FALLBACK_STATUS = [404, 500, 503]; // 재시도 뒤에도 이 오류면 예비 모델로 한 번 더
 const MAX_OUTPUT_TOKENS = 1024;   // 생각(thinking) 토큰도 여기에 포함되므로 넉넉히
 const THINKING_LEVEL = 'LOW';     // 짧은 대화라 생각은 적게(응답 속도 우선)
 /* ================================================== */
@@ -18,7 +21,7 @@ const THINKING_LEVEL = 'LOW';     // 짧은 대화라 생각은 적게(응답 �
 const KEY_NAME = 'mw_gemini_key';
 
 export function loadApiKey() {
-  return sessionStorage.getItem(KEY_NAME) || localStorage.getItem(KEY_NAME) || '';
+  return (sessionStorage.getItem(KEY_NAME) || localStorage.getItem(KEY_NAME) || '').trim();
 }
 
 export function isKeyRemembered() {
@@ -27,7 +30,8 @@ export function isKeyRemembered() {
 
 export function saveApiKey(key, remember) {
   clearApiKey();
-  (remember ? localStorage : sessionStorage).setItem(KEY_NAME, key);
+  const clean = String(key).trim(); // 붙여 넣을 때 딸려 온 앞뒤 공백·줄바꿈 제거
+  if (clean) (remember ? localStorage : sessionStorage).setItem(KEY_NAME, clean);
 }
 
 export function clearApiKey() {
@@ -36,9 +40,8 @@ export function clearApiKey() {
 }
 
 /* ---------- 대화 기록 (이 탭 메모리에만, 저장하지 않음) ---------- */
-const history = []; // { role: 'user' | 'model', text }
-let lastRequest = null;
-let offlineNoticeShown = false; // 키 없음 안내는 처음 한 번만 (키를 저장하면 다시 보일 수 있게 초기화) // 패널 표시용: { at, mode, model, signals, systemPrompt }
+const history = [];     // { role: 'user' | 'model', text }
+let lastRequest = null; // 패널 표시용: { at, mode, model, note, signals, systemPrompt } — 키는 넣지 않는다
 
 export function getLastRequest() { return lastRequest; }
 
@@ -51,67 +54,111 @@ export function hasCrisisSignal(text) {
   return CRISIS_PATTERN.test(text);
 }
 
-/* ---------- 오프라인 답변 (키가 없거나 호출이 실패해도 시연이 끊기지 않게) ---------- */
-const AMBIGUOUS_REPLY = '놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?';
-const OFFLINE_REPLIES = {
-  coach: [
-    '표정으로는 마음이 조금 급해진 것처럼 읽혀요. 숨을 4초 들이쉬고 6초 내쉬기를 세 번만 해 볼까요?',
-    '지금은 속도를 조금 늦춰도 괜찮아요. 오늘 할 일 중 10분이면 끝나는 것 하나만 골라 보세요.',
-  ],
-  comfort: [
-    '오늘 많이 지치셨을 수도 있겠어요. 5분만 쉬면서 물 한 잔 마시고 오시는 건 어떨까요?',
-    '여기까지 버틴 것만으로도 충분히 애쓰셨어요. 오늘 해낸 일 하나를 적어 보면 조금 가벼워질지도 몰라요.',
-  ],
-  focus: [
-    '표정으로는 꽤 차분하게 읽혀요. 25분 타이머를 맞추고 첫 과제 하나만 정해서 시작해 볼까요?',
-    '지금 흐름이 공부하기 좋아 보여요. 가장 쉬운 문제 하나부터 손을 대 보세요.',
-  ],
-  energy: [
-    '표정으로는 기운이 좋아 보이는 쪽으로 읽혀요. 이 흐름에서 조금 어려운 문제 하나를 목표로 잡아 볼까요?',
-    '좋은 흐름이 이어지고 있는 것 같아요. 지금 잘 되는 방법을 한 줄로 적어 두면 다음에도 도움이 돼요.',
-  ],
-  explorer: [
-    '표정만으로는 아직 잘 모르겠어요. 지금 기분을 한 단어로 알려 주실래요?',
-    '마음이 조금 흐릿한 날일 수도 있겠어요. 지금 가장 신경 쓰이는 일이 하나 있다면 뭐예요?',
-  ],
+/* ---------- 오프라인 답변: 사용자 글을 읽고 [공감] + (말투 문장 | 제안) + [더 듣는 질문] ----------
+   감정 분류는 persona.js의 classifyText(키워드)와 같다. 페르소나는 말투 문장에만 반영한다. */
+const OFFLINE_EMPATHY = {
+  sad: ['마음이 많이 속상하셨겠어요.', '그런 일이 있으면 눈물이 날 만도 해요.', '슬픈 마음이 드는 건 자연스러운 일이에요.'],
+  tired: ['오늘 정말 많이 애쓰셨나 봐요.', '지칠 만큼 버텨 온 하루였겠어요.', '몸도 마음도 무거운 날이 있죠.'],
+  angry: ['화가 날 만한 일이었네요.', '그 상황이면 짜증이 나는 게 당연해요.', '마음이 많이 상하셨겠어요.'],
+  anxious: ['걱정이 많이 되시는군요.', '떨리는 건 그만큼 중요한 일이라서일 수도 있어요.', '불안한 마음이 계속 맴돌면 많이 신경 쓰이죠.'],
+  failed: ['기대만큼 안 돼서 많이 아쉬우셨겠어요.', '실수한 순간이 자꾸 떠오르면 마음이 무겁죠.', '열심히 했는데 결과가 아쉬우면 정말 허탈해요.'],
+  happy: ['좋은 일이 있었나 봐요, 듣는 저도 기분이 좋아져요.', '와, 정말 잘됐네요.', '그 기분 오래 간직하시면 좋겠어요.'],
+  greeting: ['반가워요, 와 주셔서 고마워요.', '안녕하세요, 저도 반가워요.', '어서 오세요, 오늘도 와 주셨네요.'],
+  other: ['그렇군요, 말해 주셔서 고마워요.', '이야기 잘 들었어요.', '그런 일이 있었군요.'],
 };
-const offlineIndex = {};
+const OFFLINE_QUESTIONS = {
+  sad: ['무슨 일이 있었는지 조금 더 들려줄래요?', '지금 그 마음에 이름을 붙인다면 어떤 단어일까요?', '언제부터 그런 마음이 들었어요?'],
+  tired: ['오늘 가장 힘들었던 순간은 언제였어요?', '지금은 몸이 더 지친 쪽이에요, 마음이 더 지친 쪽이에요?', '요즘 쉬는 시간은 좀 있었어요?'],
+  angry: ['어떤 부분이 가장 화가 났어요?', '그때 어떤 생각이 제일 먼저 들었어요?', '그 일 얘기를 조금 더 해 줄래요?'],
+  anxious: ['가장 걱정되는 게 어떤 거예요?', '그 걱정은 언제 제일 커져요?', '지금 마음속에서 제일 큰 생각 하나만 말해 줄래요?'],
+  failed: ['어떤 부분이 제일 아쉬웠어요?', '지금은 속상한 마음이 커요, 걱정되는 마음이 커요?', '그 일 얘기를 조금 더 들려줄래요?'],
+  happy: ['어떤 일이었는지 더 자랑해 줄래요?', '그때 기분을 한 단어로 하면 뭐예요?', '오늘 제일 좋았던 순간은 언제였어요?'],
+  greeting: ['오늘 하루는 어땠어요?', '요즘 마음은 어떤 날씨에 가까워요?', '지금 기분은 어때요?'],
+  other: ['그때 마음은 어땠어요?', '조금 더 자세히 들려줄래요?', '지금 기분을 한 단어로 하면 뭐예요?'],
+};
+// 제안 단계(공부 이야기를 꺼냈거나, 도움을 청했거나, 3턴 이상 지나 안정됐을 때)에서만 쓰는 문장
+const OFFLINE_SUGGESTIONS = [
+  '시작이 막막하면 제일 작은 할 일 하나부터 골라 보는 것도 방법이에요.',
+  '25분만 타이머를 맞추고 한 가지만 해 보는 것도 좋아요.',
+  '중간에 5분씩 쉬면서 물 한 잔 마셔 가며 해도 충분해요.',
+];
+const OFFLINE_SUGGEST_QUESTIONS = ['지금 가장 먼저 하고 싶은 건 뭐예요?', '어떤 것부터 해 볼까요?', '오늘 어디까지 하면 마음이 편할 것 같아요?'];
+// 페르소나 = 말투만: 공감 뒤에 붙이는 짧은 말투 문장 (빈 문자열이면 짧게 끝냄)
+const OFFLINE_TONE = {
+  coach: ['천천히 해도 괜찮아요.', '', '여기서 잠깐 숨 돌려도 돼요.'],
+  comfort: ['천천히 말해 주셔도 괜찮아요.', '저는 여기서 기다리고 있을게요.', '편하게 털어놓으셔도 돼요.'],
+  focus: ['편하게 이야기해 주세요.', '', '부담 없이 말해 주셔도 돼요.'],
+  energy: ['', '말해 주셔서 좋아요.', ''],
+  explorer: ['', '', ''],
+};
+const AMBIGUOUS_REPLY = '놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?';
 
-function offlineReply(signals) {
-  if (signals.ambiguousValence) return AMBIGUOUS_REPLY;
-  const list = OFFLINE_REPLIES[signals.personaKey] ?? OFFLINE_REPLIES.explorer;
-  const i = offlineIndex[signals.personaKey] ?? 0;
-  offlineIndex[signals.personaKey] = (i + 1) % list.length;
+const rotation = {};
+function pick(name, list) { // 같은 목록은 돌려 가며 쓴다
+  const i = rotation[name] ?? 0;
+  rotation[name] = (i + 1) % list.length;
   return list[i];
 }
 
-/* ---------- 오류 → 한국어 안내 ---------- */
+function offlineReply(signals) {
+  const cat = signals.textCategoryKey;
+  if (signals.ambiguousValence && (cat === 'other' || cat === 'greeting')) return AMBIGUOUS_REPLY; // 글에 단서가 없을 때만 표정으로 되묻기
+  const parts = [pick(`e-${cat}`, OFFLINE_EMPATHY[cat])];
+  if (signals.suggestionAllowed) {
+    parts.push(pick('suggest', OFFLINE_SUGGESTIONS), pick('suggest-q', OFFLINE_SUGGEST_QUESTIONS));
+  } else {
+    const tone = pick(`t-${signals.personaKey}`, OFFLINE_TONE[signals.personaKey] ?? OFFLINE_TONE.explorer);
+    if (tone) parts.push(tone);
+    parts.push(pick(`q-${cat}`, OFFLINE_QUESTIONS[cat]));
+  }
+  return parts.join(' ');
+}
+
+/* ---------- 안내 문구: 처음엔 짧게 알려 주고, 같은 이유가 이어지면 반복하지 않는다 ---------- */
+let lastNoticeKind = null;
+let noticeRepeat = 0;
+const REPEAT_NOTICES = ['이번에도 오프라인으로 답했어요.', null]; // 같은 이유가 두 번째면 짧게, 세 번째부터는 생략
+
+const ONCE_ONLY = ['nokey']; // 키 없음 안내는 처음 한 번만
+
+function makeNotice(kind, text) {
+  if (kind !== lastNoticeKind) {
+    lastNoticeKind = kind;
+    noticeRepeat = 0;
+    return text;
+  }
+  noticeRepeat += 1;
+  if (ONCE_ONLY.includes(kind)) return null;
+  return REPEAT_NOTICES[Math.min(noticeRepeat - 1, REPEAT_NOTICES.length - 1)];
+}
+
+/* ---------- 오류 → 짧은 한국어 안내 ---------- */
 class ChatError extends Error {
-  constructor(kind, message) { super(message); this.kind = kind; }
+  constructor(kind, message, status = 0) { super(message); this.kind = kind; this.status = status; }
 }
 
 function describeHttpError(status, body) {
   const msg = String(body?.error?.message ?? '');
-  const reason = JSON.stringify(body?.error?.details ?? '');
-  const keyProblem = /API[_ ]?key/i.test(msg) || /API_KEY/.test(reason);
-  if (status === 429) return new ChatError('quota', '요청 한도를 넘었어요(429). 1분쯤 기다렸다가 다시 보내 주세요.');
-  if (status === 403) return new ChatError('key', 'API 키에 이 모델을 쓸 권한이 없어요(403). 키가 맞는지, Gemini API가 켜진 키인지 확인해 주세요.');
-  if (status === 400 && keyProblem) return new ChatError('key', 'API 키가 올바르지 않아요(400). 키를 다시 붙여 넣고 저장해 주세요.');
-  if (status === 401) return new ChatError('key', 'API 키를 확인할 수 없어요(401). 키를 다시 저장해 주세요.');
-  if (status === 400) return new ChatError('request', '요청 형식에 문제가 있어요(400). 잠시 뒤 다시 시도해 주세요.');
-  if (status === 404) return new ChatError('model', `모델(${GEMINI_MODEL})을 찾지 못했어요(404). chat.js의 모델 이름을 확인해 주세요.`);
-  if (status >= 500) return new ChatError('server', `Gemini 서버가 잠시 응답하지 않아요(${status}). 조금 뒤 다시 시도해 주세요.`);
-  return new ChatError('unknown', `알 수 없는 오류가 났어요(${status}).`);
+  const details = JSON.stringify(body?.error?.details ?? '');
+  const keyProblem = /API[_ ]?key/i.test(msg) || /API_KEY/.test(details);
+  if (status === 429) return new ChatError('quota', '요청 한도에 걸렸어요(429). 1분쯤 뒤에 다시 해 주세요.', status);
+  if (status === 403) return new ChatError('key', '키 권한을 확인해 주세요(403).', status);
+  if (status === 400 && keyProblem) return new ChatError('key', 'API 키가 올바르지 않아요(400).', status);
+  if (status === 401) return new ChatError('key', 'API 키를 확인할 수 없어요(401).', status);
+  if (status === 400) return new ChatError('request', '요청 형식 문제가 있어요(400).', status);
+  if (status === 404) return new ChatError('model', '모델을 찾지 못했어요(404).', status);
+  if (status >= 500) return new ChatError('server', `Gemini 서버가 바빠요(${status}).`, status);
+  return new ChatError('unknown', `알 수 없는 오류예요(${status}).`, status);
 }
 
 /* ---------- Gemini 호출 ---------- */
 // 보내는 것: systemInstruction(텍스트) + contents(대화 글). 다른 데이터는 넣지 않는다.
-async function callGemini(apiKey, systemPrompt, contents) {
+async function callOnce(model, apiKey, systemPrompt, contents) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let res;
   try {
-    res = await fetch(`${API_BASE}/${GEMINI_MODEL}:generateContent`, {
+    res = await fetch(`${API_BASE}/${model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
@@ -125,8 +172,8 @@ async function callGemini(apiKey, systemPrompt, contents) {
       signal: controller.signal,
     });
   } catch (err) {
-    if (err.name === 'AbortError') throw new ChatError('timeout', '응답이 너무 오래 걸려요. 네트워크를 확인하고 다시 보내 주세요.');
-    throw new ChatError('network', '인터넷 연결을 확인해 주세요. Gemini 서버에 닿지 못했어요.');
+    if (err.name === 'AbortError') throw new ChatError('timeout', '응답이 25초 넘게 없었어요.');
+    throw new ChatError('network', '인터넷 연결을 확인해 주세요.');
   } finally {
     clearTimeout(timer);
   }
@@ -136,7 +183,7 @@ async function callGemini(apiKey, systemPrompt, contents) {
   if (!res.ok) throw describeHttpError(res.status, body);
 
   if (body?.promptFeedback?.blockReason) {
-    throw new ChatError('blocked', '이 메시지에는 답하기 어려워요. 표현을 바꿔서 다시 말해 주세요.');
+    throw new ChatError('blocked', '이 메시지에는 답하기 어려워요. 표현을 바꿔 주세요.');
   }
   const cand = body?.candidates?.[0];
   const text = (cand?.content?.parts ?? [])
@@ -145,10 +192,29 @@ async function callGemini(apiKey, systemPrompt, contents) {
     .join('')
     .trim();
   if (!text) {
-    const why = cand?.finishReason === 'MAX_TOKENS' ? '답이 너무 길어져 끊겼어요.' : '빈 답이 왔어요.';
-    throw new ChatError('empty', `${why} 다시 한 번 보내 주세요.`);
+    throw new ChatError('empty', cand?.finishReason === 'MAX_TOKENS' ? '답이 길어져 끊겼어요.' : '빈 답이 왔어요.');
   }
   return text;
+}
+
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+// 기본 모델: 429/500/503이면 1초·2초 쉬고 최대 2번 재시도 → 그래도 404/500/503이면 예비 모델로 한 번 더
+async function callGemini(apiKey, systemPrompt, contents) {
+  let lastErr;
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      return { text: await callOnce(GEMINI_MODEL, apiKey, systemPrompt, contents), model: GEMINI_MODEL };
+    } catch (err) {
+      lastErr = err;
+      if (!RETRY_STATUS.includes(err.status) || attempt === RETRY_DELAYS_MS.length) break;
+      await sleep(RETRY_DELAYS_MS[attempt]);
+    }
+  }
+  if (FALLBACK_MODEL && FALLBACK_STATUS.includes(lastErr.status)) {
+    return { text: await callOnce(FALLBACK_MODEL, apiKey, systemPrompt, contents), model: FALLBACK_MODEL };
+  }
+  throw lastErr;
 }
 
 // {"suggestTool": "..."} 태그를 답에서 떼어 낸다 (도구는 다음 단계에서 연결)
@@ -167,40 +233,65 @@ function recentContents() {
 /* ---------- 바깥에서 부르는 함수 ----------
    반환: { reply, mode: 'online'|'offline', notice, suggestTool, crisis } */
 export async function sendChat(userText) {
-  const signals = collectSignals();
-  const systemPrompt = buildSystemPrompt(signals);
   const crisis = hasCrisisSignal(userText);
   history.push({ role: 'user', text: userText });
+  const userTexts = history.filter((m) => m.role === 'user').map((m) => m.text);
+  const signals = collectSignals(undefined, analyzeConversation(userTexts, crisis));
+  const systemPrompt = buildSystemPrompt(signals);
 
   const apiKey = loadApiKey();
-  const base = { at: new Date(), model: GEMINI_MODEL, signals, systemPrompt };
-
-  if (!apiKey) {
-    lastRequest = { ...base, mode: 'offline', note: 'API 키가 없어 전송하지 않음' };
+  const base = { at: new Date(), signals, systemPrompt };
+  const offline = (note, kind, noticeText) => {
+    lastRequest = { ...base, mode: 'offline', model: '-', note };
     const reply = crisis ? CRISIS_MESSAGE : offlineReply(signals);
     history.push({ role: 'model', text: reply });
-    return {
-      reply, mode: 'offline', crisis: false, suggestTool: null,
-      notice: offlineNoticeShown ? null : (offlineNoticeShown = true, 'API 키가 없어 오프라인 모드로 답했어요. 위쪽 칸에 Gemini API 키를 저장하면 구름이가 직접 답해요.'),
-    };
-  }
+    return { reply, mode: 'offline', crisis: false, suggestTool: null, notice: makeNotice(kind, noticeText) };
+  };
 
-  offlineNoticeShown = false;
-  lastRequest = { ...base, mode: 'online', note: `${GEMINI_MODEL}에 전송` };
+  if (!apiKey) return offline('API 키가 없어 전송하지 않음', 'nokey', '키가 없어 오프라인 모드로 답해요.');
+
   try {
-    const raw = await callGemini(apiKey, systemPrompt, recentContents());
-    const { reply, suggestTool } = splitToolTag(raw);
+    const { text, model } = await callGemini(apiKey, systemPrompt, recentContents());
+    lastRequest = {
+      ...base,
+      mode: 'online',
+      model,
+      note: model === GEMINI_MODEL ? `${model}에 전송` : `${GEMINI_MODEL} 실패 → 예비 모델 ${model}에 전송`,
+    };
+    lastNoticeKind = null; // 연결되면 다음 오류 안내는 다시 처음부터
+    const { reply, suggestTool } = splitToolTag(text);
     history.push({ role: 'model', text: reply });
-    // 모델이 위기 안내를 빠뜨렸으면 안전 문구를 따로 덧붙인다
-    const needsSafety = crisis && !/109|1577-0199/.test(reply);
-    return { reply, mode: 'online', crisis: needsSafety, suggestTool, notice: null };
+    const needsSafety = crisis && !/109|1577-0199/.test(reply); // 모델이 위기 안내를 빠뜨리면 따로 덧붙인다
+    return {
+      reply, mode: 'online', crisis: needsSafety, notice: null,
+      suggestTool: signals.suggestionAllowed ? suggestTool : null,
+    };
   } catch (err) {
-    const notice = err instanceof ChatError ? err.message : '알 수 없는 오류가 났어요.';
-    console.warn('[구름이] Gemini 호출 실패:', err instanceof ChatError ? err.kind : 'unknown'); // 키·요청 본문은 찍지 않는다
-    lastRequest = { ...lastRequest, mode: 'offline', note: `전송 실패 → 오프라인 답변 (${notice})` };
-    const reply = crisis ? CRISIS_MESSAGE : offlineReply(signals);
-    history.push({ role: 'model', text: reply });
-    return { reply, mode: 'offline', crisis: false, suggestTool: null, notice: `${notice} 그동안은 오프라인 모드로 답할게요.` };
+    const known = err instanceof ChatError;
+    console.warn('[구름이] Gemini 호출 실패:', known ? err.kind : 'unknown'); // 키·요청 본문은 찍지 않는다
+    const reason = known ? err.message : '알 수 없는 오류예요.';
+    return offline(`전송 실패 → 오프라인 답변 (${reason})`, known ? err.kind : 'unknown', `${reason} 오프라인으로 답할게요.`);
+  }
+}
+
+/* ---------- 연결 테스트 (개발용): 성공/실패 이유만 돌려준다. 키·응답 본문은 돌려주지 않는다 ---------- */
+export async function testConnection() {
+  const apiKey = loadApiKey();
+  if (!apiKey) return { ok: false, message: '저장된 키가 없어요. 위쪽 칸에 키를 붙여 넣고 저장해 주세요.' };
+  try {
+    const { model } = await callGemini(
+      apiKey,
+      '연결 확인용 요청이다. "확인"이라고만 답한다.',
+      [{ role: 'user', parts: [{ text: '연결 확인' }] }],
+    );
+    return {
+      ok: true,
+      message: model === GEMINI_MODEL
+        ? `연결 성공: ${model} 모델이 응답했어요.`
+        : `연결 성공: 기본 모델(${GEMINI_MODEL})은 응답이 없어 예비 모델(${model})이 응답했어요.`,
+    };
+  } catch (err) {
+    return { ok: false, message: `연결 실패: ${err instanceof ChatError ? err.message : '알 수 없는 오류예요.'}` };
   }
 }
 

@@ -7,7 +7,7 @@ import {
   WEATHER_HOLD_SECONDS,
 } from './emotion.js';
 import {
-  loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE,
+  loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE, testConnection,
 } from './chat.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
 
@@ -580,6 +580,15 @@ function initChat() {
     input.focus();
   });
   $('signals-copy').addEventListener('click', copyPrompt);
+  $('conn-test').addEventListener('click', async () => {
+    const btn = $('conn-test');
+    const out = $('conn-result');
+    btn.disabled = true;
+    out.textContent = '확인하는 중이에요… (재시도하면 최대 1분쯤 걸려요)';
+    const res = await testConnection(); // 성공/실패 이유만 받는다
+    out.textContent = res.message;
+    btn.disabled = false;
+  });
 }
 
 function addMsg(kind, text) {
@@ -670,6 +679,8 @@ function renderSignals() {
     ['놀람 방향 모호', s.ambiguousValence ? '예' : '아니오'],
     ['최근 30초 V', s.trend],
     ['페르소나', s.persona],
+    ['대화 단계', `${s.conversationStage} (${s.userTurns}번째 말)`],
+    ['글 키워드', s.textCategory],
   ];
   const list = $('signals-list');
   list.replaceChildren(...rows.flatMap(([k, v]) => {

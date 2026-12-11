@@ -13,53 +13,38 @@ const UNKNOWN = '알 수 없음';
 const MODE_NAMES = { weather: '마음 날씨', focus: '집중 모드', tools: '마음 쉼터', timeline: '마음 일지' };
 /* ===================================================== */
 
-/* ---------- 페르소나 표 (사용자 설계: 날씨 → 말투) ----------
-   각 항목: 이름, 전략, 문장 길이, 첫 문장 유형, 금지 표현, 공부 제안 예시 */
+/* ---------- 페르소나 표 (사용자 설계: 날씨 → 말투와 속도만) ----------
+   페르소나는 "어떻게 말할지"만 정한다. 무엇을 말할지(공부로 이끌지 등)는 대화 단계 규칙이 정한다. */
 export const PERSONAS = {
   coach: {
     name: '차분한 코치형',
     weather: 'storm',
-    strategy: '속도를 늦추게 돕고, 호흡이나 할 일 쪼개기처럼 바로 할 수 있는 한 걸음을 제안한다.',
-    length: '한 문장을 25자 안팎으로 짧고 또박또박 쓴다. 문장은 2~3개.',
-    opener: '지금 마음이 급하거나 출렁이는 것 같다는 추정을 천천히 받아 주는 문장으로 시작한다(예: "표정으로는 마음이 조금 급해진 것처럼 읽혀요.").',
+    tone: '차분하고 짧게 말한다. 한 문장 20~25자 안팎, 서두르지 않는 느낌.',
     avoid: '"진정하세요", "화내지 마세요", "별거 아니에요", "빨리", "얼른", 느낌표',
-    suggest: '숨을 4초 들이쉬고 6초 내쉬기 세 번, 또는 오늘 할 일 중 10분짜리 하나만 고르기',
   },
   comfort: {
     name: '따뜻한 위로형',
     weather: 'rain',
-    strategy: '감정을 먼저 인정하고, 작은 보상과 짧은 휴식을 권한다. 해결책을 서두르지 않는다.',
-    length: '부드러운 문장 2~3개, 한 문장 40자 안팎.',
-    opener: '감정을 인정하는 공감 문장으로 시작한다(예: "오늘 많이 지치셨을 수도 있겠어요.").',
-    avoid: '"힘내세요!", "기운 내요", "다들 그래요", 남과 비교하기, 첫 문장부터 해결책 내밀기',
-    suggest: '5분 쉬면서 물 한 잔 마시기, 또는 오늘 해낸 일 하나를 적어 보기',
+    tone: '따뜻하고 천천히 말한다. 부드러운 말끝(~겠어요, ~해도 괜찮아요), 한 문장 40자 안팎.',
+    avoid: '"힘내세요!", "기운 내요", "다들 그래요", 남과 비교하기',
   },
   focus: {
     name: '집중 안내형',
     weather: 'breeze',
-    strategy: '편안한 상태를 공부 시작으로 이어 준다. 집중 모드나 첫 과제 정하기를 권한다.',
-    length: '간결한 문장 2개, 한 문장 30자 안팎. 행동 중심으로 쓴다.',
-    opener: '지금의 차분한 흐름을 짧게 짚는 문장으로 시작한다(예: "표정으로는 꽤 차분하게 읽혀요.").',
-    avoid: '긴 감정 탐색 질문, 과장된 칭찬, "공부해야죠" 같은 압박',
-    suggest: '25분 타이머를 맞추고 첫 과제 하나만 정해서 시작하기',
+    tone: '편안한 친구처럼 담백하게 말한다. 한 문장 30자 안팎.',
+    avoid: '과장된 칭찬, 딱딱한 안내문 말투, 압박하는 말',
   },
   energy: {
     name: '활력 유지형',
     weather: 'sunny',
-    strategy: '좋은 흐름을 구체적으로 칭찬하고, 무리하지 않는 선에서 목표를 정하게 돕는다.',
-    length: '경쾌한 문장 2~3개, 한 문장 30자 안팎.',
-    opener: '좋은 흐름을 구체적으로 짚는 칭찬으로 시작한다(예: "표정으로는 기운이 좋아 보이는 쪽으로 읽혀요.").',
-    avoid: '느낌표 2개 이상, "완벽해요", 부담스러운 큰 목표, 들뜬 기분을 깎아내리는 말',
-    suggest: '이 흐름에서 조금 어려운 문제 하나를 목표로 잡기',
+    tone: '밝고 가볍게 말한다. 한 문장 30자 안팎, 느낌표는 많아야 1개.',
+    avoid: '"완벽해요", 과한 들뜸, 기분을 깎아내리는 말',
   },
   explorer: {
     name: '질문으로 확인하는 탐색형',
     weather: 'fog',
-    strategy: '표정만으로는 마음을 알기 어렵다는 점을 인정하고, 질문 하나로 지금 마음을 확인한다.',
-    length: '짧은 문장 2~3개, 마지막 문장은 질문 하나.',
-    opener: '모호함을 솔직하게 인정하는 문장으로 시작한다(예: "표정만으로는 아직 잘 모르겠어요.").',
-    avoid: '감정을 단정하는 말, 한 번에 질문 여러 개 하기, 추측을 사실처럼 말하기',
-    suggest: '지금 기분을 한 단어로 적어 보기',
+    tone: '질문 위주로 말한다. 짧게 받아 주고 열린 질문으로 마음을 확인한다.',
+    avoid: '감정을 단정하는 말, 한 번에 질문 여러 개 하기',
   },
 };
 
@@ -68,6 +53,53 @@ const WEATHER_TO_PERSONA = { storm: 'coach', rain: 'comfort', breeze: 'focus', s
 // 날씨(히스테리시스를 거친 확정 날씨)로 페르소나를 고른다. 안개는 원인과 상관없이 탐색형.
 export function choosePersona(em = state.emotion) {
   return WEATHER_TO_PERSONA[em.weather] ?? 'explorer';
+}
+
+/* ---------- 사용자 글 간이 분류 (한국어 키워드, 오프라인 답변과 대화 단계에 같이 쓴다) ----------
+   순서가 우선순위다(예: "시험 망쳐서 슬퍼"는 망침보다 슬픔을 먼저 본다). */
+export const TEXT_CATEGORIES = [
+  { key: 'sad', name: '슬픔', negative: true, re: /슬퍼|슬프|우울|눈물|울었|울고|울 것|속상|서러|외로|안\s*좋|별로|최악/ },
+  { key: 'tired', name: '지침', negative: true, re: /힘들|힘드|지쳐|지친|지침|피곤|졸려|졸리|기운\s*없|녹초|번아웃/ },
+  { key: 'angry', name: '화남', negative: true, re: /화나|화가|화났|짜증|열받|빡치|억울|싫어/ },
+  { key: 'anxious', name: '불안', negative: true, re: /불안|걱정|떨려|떨리|긴장|무서|두려|초조|막막/ },
+  { key: 'failed', name: '아쉬움', negative: true, re: /망쳤|망했|망침|못\s*봤|못봤|실수|떨어졌|틀렸|못\s*했/ },
+  { key: 'happy', name: '기쁨', negative: false, re: /기뻐|기쁘|기뻤|좋아|좋았|좋다|행복|신나|잘\s*봤|잘봤|합격|뿌듯|설레/ },
+  { key: 'greeting', name: '인사', negative: false, re: /^(안녕|하이|hi|hello|반가|ㅎㅇ)|안녕하세요/i },
+];
+const OTHER_CATEGORY = { key: 'other', name: '기타', negative: false };
+
+const STUDY_RE = /공부|과제|시험|숙제|레포트|리포트|발표|강의|수업|복습|예습|중간고사|기말|퀴즈|문제\s*풀|진도|자격증/;
+const HELP_RE = /어떻게|도와|도움|방법|추천|뭐\s*하지|뭘\s*해|할까|알려\s*줘|알려줘|조언/;
+
+export function classifyText(text = '') {
+  return TEXT_CATEGORIES.find((c) => c.re.test(text)) ?? OTHER_CATEGORY;
+}
+
+const STAGE_NAMES = { greeting: '첫 인사', listening: '이야기 듣기', suggest: '정리·제안' };
+const NEGATIVE_LISTEN_TURNS = 2; // 부정 표현이 나온 첫 1~2턴은 공부 제안 금지
+const STABLE_TURNS = 3;          // 3턴 이상 지나고 감정이 안정되면 제안 가능
+
+// userTexts: 이번 메시지까지 포함한 사용자 글 목록(오래된 것 → 최신)
+export function analyzeConversation(userTexts = [], crisis = false) {
+  const turns = userTexts.length;
+  const last = userTexts[turns - 1] ?? '';
+  const category = classifyText(last);
+  let negStreak = 0; // 최근부터 거꾸로 센 연속 부정 턴 수
+  for (let i = turns - 1; i >= 0 && classifyText(userTexts[i]).negative; i -= 1) negStreak += 1;
+  const studyTalk = STUDY_RE.test(last);
+  const helpAsked = HELP_RE.test(last);
+
+  const earlyNegative = category.negative && negStreak <= NEGATIVE_LISTEN_TURNS;
+  // 안정 조건만으로는 연달아 제안하지 않는다(바로 앞 턴이 이미 제안 단계였다면 이번엔 듣기)
+  const prevStage = turns > 1 ? analyzeConversation(userTexts.slice(0, -1)).stage : null;
+  const stable = turns >= STABLE_TURNS && !category.negative && prevStage !== 'suggest';
+  const suggestionAllowed = !crisis && !earlyNegative && (studyTalk || helpAsked || stable);
+
+  let stage = 'listening';
+  if (suggestionAllowed) stage = 'suggest';
+  else if (!crisis && turns <= 1 && !category.negative) stage = 'greeting';
+
+  return { turns, category, studyTalk, helpAsked, suggestionAllowed, stage, stageName: STAGE_NAMES[stage] };
 }
 
 /* ---------- 최근 30초 쾌(V) 추세 ---------- */
@@ -117,7 +149,7 @@ const fmtSigned = (x) => {
   return `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(2)}`;
 };
 
-export function collectSignals(em = state.emotion) {
+export function collectSignals(em = state.emotion, convo = analyzeConversation()) {
   const hasFace = em.currentEmotion !== null && em.source !== null;
   const personaKey = choosePersona(em);
   return {
@@ -132,6 +164,12 @@ export function collectSignals(em = state.emotion) {
     personaKey,
     persona: PERSONAS[personaKey].name,
     mode: MODE_NAMES[state.app.mode] ?? UNKNOWN,
+    conversationStage: convo.stageName,
+    stageKey: convo.stage,
+    userTurns: convo.turns,
+    textCategory: convo.category.name,
+    textCategoryKey: convo.category.key,
+    suggestionAllowed: convo.suggestionAllowed,
     // 아직 구현 전인 값: 자리만 둔다 (집중 모드·텍스트 감정·불일치 단계에서 연결)
     focusState: UNKNOWN,
     focusScore: UNKNOWN,
@@ -143,45 +181,55 @@ export function collectSignals(em = state.emotion) {
   };
 }
 
-/* ---------- 동적 System Prompt (PLAN 4 템플릿) ---------- */
+/* ---------- 동적 System Prompt (PLAN 4 템플릿 + 공감 우선 규칙) ---------- */
+const STAGE_GUIDE = {
+  greeting: '첫 인사: 반갑게 받아 주고, 오늘 하루나 지금 기분을 묻는 열린 질문을 한다. 공부·휴식 제안은 하지 않는다.',
+  listening: '이야기 듣기: 사용자의 말에 공감하고, 감정의 이름을 묻거나 이야기를 더 들으려는 질문을 한다. 공부·과제·휴식 제안은 하지 않는다.',
+  suggest: '정리·제안: 사용자의 말에 먼저 반응한 뒤, 상황에 맞는 공부 또는 휴식 제안을 딱 한 가지만 한다(예: 25분 타이머로 한 가지만 하기, 가장 작은 할 일 하나 고르기, 5분 쉬고 물 마시기, 천천히 숨 고르기).',
+};
+
 export function buildSystemPrompt(s = collectSignals()) {
   const p = PERSONAS[s.personaKey];
   const lines = [
-    '[역할] 너는 시험기간 대학생의 공부 메이트 "구름이"다. 전문 상담가가 아니다.',
-    '[현재 정서 상태 — 매 요청마다 갱신]',
+    '[역할] 너는 시험기간 대학생의 공부 메이트 "구름이"다. 공부 메이트이면서, 먼저 이야기를 들어 주는 친구다. 전문 상담가가 아니다. 어떤 감정이든 공부로 바로 연결하지 않는다.',
+    '[현재 정서 상태 — 매 요청마다 갱신, 표정은 보조 정보]',
     `- 표정 감정: ${s.currentEmotion} (확신도 ${s.confidence})`,
     `- Valence ${s.valence}, Arousal ${s.arousal} → 마음 날씨: ${s.weather}`,
     `- 놀람의 쾌/불쾌 방향 모호(ambiguousValence): ${s.ambiguousValence ? '예' : '아니오'}`,
     `- 공부 상태: ${s.focusState}, 집중도 ${s.focusScore}, 혼란 신호 ${s.confusion}, 포기 위험 ${s.riskScore}, 현재 모드: ${s.mode}`,
-    `- 텍스트 감정: ${s.textEmotion} (OCC: ${s.occType})`,
+    `- 텍스트 감정: ${s.textEmotion} (OCC: ${s.occType}), 글 키워드 간이 분류: ${s.textCategory}`,
     `- 표정-텍스트 불일치: ${s.isIncongruent}`,
     `- 최근 30초 쾌(V) 변화: ${s.trend}`,
-    `[페르소나] ${p.name}: ${p.strategy}`,
-    `- 문장 길이: ${p.length}`,
-    `- 첫 문장: ${p.opener}`,
+    `[대화 단계] conversationStage: ${s.conversationStage} (사용자 ${s.userTurns}번째 말)`,
+    `- ${STAGE_GUIDE[s.stageKey]}`,
+    '[응답 우선순위]',
+    '1. 사용자가 방금 쓴 말의 내용과 감정에 먼저 반응한다(공감하거나 되묻기).',
+    '2. 표정 신호는 보조 정보로만 쓴다. 사용자의 말과 표정이 달라 보여도 사용자의 말을 우선한다. 다르다고 단정하지 말고 부드럽게 언급한다(예: "말씀은 슬프다고 하셨는데 표정은 차분해 보이기도 해요. 어떤 마음인지 더 말해 줄래요?").',
+    `3. 공부·휴식 제안은 마지막 순서이고, 대화 단계가 "정리·제안"일 때만 한 가지 한다. 지금은 ${s.suggestionAllowed ? '제안해도 된다(한 가지만).' : '제안하지 않는다.'}`,
+    `[페르소나 — 말투와 속도만] ${p.name}: ${p.tone}`,
     `- 쓰지 말 것: ${p.avoid}`,
-    `- 공부 제안 예시: ${p.suggest}`,
   ];
 
   if (s.ambiguousValence) {
     lines.push(
-      '[놀람 확인] 표정은 놀람인데 좋은 놀람인지 당황한 것인지 알 수 없다. 사용자가 아직 그 답을 하지 않았다면 반드시 이렇게 되물어라: "놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?" 답을 들은 뒤에는 그 답(좋은 쪽이면 활력 유지형, 당황한 쪽이면 차분한 코치형 말투)에 맞춰 이어 간다.',
+      '[놀람 확인] 표정은 놀람인데 좋은 놀람인지 당황한 것인지 알 수 없다. 사용자의 말에서 답을 알 수 없고 아직 묻지 않았다면 이렇게 되묻는다: "놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?" 답을 들은 뒤에는 그 답에 맞춰 이어 간다.',
     );
   }
   if (s.lowConfidence) {
-    lines.push('[표정 신뢰도] 표정 정보가 없거나 확신도가 낮다. 표정을 근거로 말하지 말고 사용자가 쓴 글에 반응한다.');
+    lines.push('[표정 신뢰도] 표정 정보가 없거나 확신도가 낮다. 표정을 근거로 말하지 말고 사용자가 쓴 글에만 반응한다.');
   }
 
   lines.push(
     '[규칙]',
-    '1. 3문장 이내로 답한다.',
+    '1. 3문장 이내로 답하고, 매번 질문 하나로 끝내서 대화가 이어지게 한다.',
     '2. 존댓말(해요체)만 쓴다. 반말은 쓰지 않는다.',
     '3. 진단·판정·의학적 판단을 하지 않는다. "우울해 보여요", "불안 장애 같아요", "번아웃이에요"처럼 상태를 단정하는 말을 쓰지 않는다.',
-    '4. 표정 정보는 사실이 아니라 추정이다. "표정으로는 ~처럼 읽혀요", "~일 수도 있겠어요"처럼 추정으로 말하고, 확신하는 말투를 쓰지 않는다. V·A·확신도 같은 수치는 직접 말하지 않는다.',
-    '5. 지금 공부 상황에 맞는 구체적인 제안을 딱 1개만 한다.',
-    '6. 사용자보다 한 단계 안정되고 따뜻한 말투로 이끈다. 무리하게 밝게 굴지 않는다.',
-    '7. 자해·자살·극단적 표현(예: "죽고 싶다", "사라지고 싶다", "다 끝내고 싶다")이 보이면 다른 규칙보다 먼저, 공감한 뒤 자살예방상담전화 109 또는 정신건강위기상담전화 1577-0199(24시간)에 연락하도록 안내한다. 이때는 공부 제안을 하지 않는다.',
-    '[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목을 쓰지 않는다. 필요하면 맨 끝에 추천 도구 하나를 JSON 태그로 붙인다: {"suggestTool": "breathing"} (breathing | naming | music | cheer 중 하나)',
+    '4. 표정 정보는 사실이 아니라 추정이다. "표정으로는 ~처럼 읽혀요", "~일 수도 있겠어요"처럼 추정으로 말한다. V·A·확신도 같은 수치는 직접 말하지 않는다.',
+    '5. 사용자보다 한 단계 안정되고 따뜻한 말투로 이끈다. 무리하게 밝게 굴지 않는다.',
+    '6. 자해·자살·극단적 표현(예: "죽고 싶다", "사라지고 싶다", "다 끝내고 싶다")이 보이면 다른 규칙보다 먼저, 공감한 뒤 자살예방상담전화 109 또는 정신건강위기상담전화 1577-0199(24시간)에 연락하도록 안내한다. 이때는 공부 제안을 하지 않는다.',
+    s.suggestionAllowed
+      ? '[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목을 쓰지 않는다. 제안에 어울리는 도구가 있으면 맨 끝에 하나만 JSON 태그로 붙인다: {"suggestTool": "breathing"} (breathing | naming | music | cheer 중 하나)'
+      : '[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목, JSON 태그를 쓰지 않는다.',
   );
   return lines.join('\n');
 }
