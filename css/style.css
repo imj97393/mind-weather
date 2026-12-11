@@ -1,35 +1,105 @@
-/* 마음 날씨 — 밝고 부드러운 하늘 톤 */
+/* 마음 날씨 — 날씨에 따라 하늘과 화면 색이 함께 바뀐다 */
+
+/* 색 변수를 등록해 두면 날씨 전환 때 부드럽게 보간된다 */
+@property --sky-top    { syntax: "<color>"; inherits: true; initial-value: #c3ccd4; }
+@property --sky-bottom { syntax: "<color>"; inherits: true; initial-value: #eef0f2; }
+@property --sky-ink    { syntax: "<color>"; inherits: true; initial-value: #17263a; }
+@property --ink        { syntax: "<color>"; inherits: true; initial-value: #17263a; }
+@property --ink-soft   { syntax: "<color>"; inherits: true; initial-value: #3b4b61; }
+@property --card-bg    { syntax: "<color>"; inherits: true; initial-value: rgba(255, 255, 255, 0.6); }
+@property --card-border{ syntax: "<color>"; inherits: true; initial-value: rgba(255, 255, 255, 0.75); }
+@property --inner-bg   { syntax: "<color>"; inherits: true; initial-value: rgba(255, 255, 255, 0.55); }
+@property --solid      { syntax: "<color>"; inherits: true; initial-value: #ffffff; }
+@property --bar-bg     { syntax: "<color>"; inherits: true; initial-value: rgba(255, 255, 255, 0.7); }
+@property --line       { syntax: "<color>"; inherits: true; initial-value: #a9bdd3; }
+@property --user-bg    { syntax: "<color>"; inherits: true; initial-value: #dcebfb; }
 
 :root {
-  --ink: #2c3e55;
-  --ink-soft: #5d6f86;
-  --accent: #4a8fd6;
-  --accent-soft: #dcebfb;
-  --card-bg: rgba(255, 255, 255, 0.72);
-  --card-border: rgba(255, 255, 255, 0.9);
-  --shadow: 0 8px 28px rgba(60, 100, 150, 0.12);
+  --accent: #2468b0;
+  --accent-hover: #1b5591;
+  --shadow: 0 8px 28px rgba(20, 40, 70, 0.16);
   --radius: 20px;
+  --blur: 12px;
+  --fade: 1.2s;
   --font-body: "Noto Sans KR", system-ui, sans-serif;
   --font-brand: "Gowun Dodum", "Noto Sans KR", sans-serif;
-
-  /* 하늘 그라데이션 (날씨 클래스가 덮어씀) */
-  --sky-top: #cfe0ee;
-  --sky-bottom: #eef3f7;
 }
 
 * { box-sizing: border-box; }
 
 html, body { margin: 0; }
 
+/* ---------- 날씨별 색 ---------- */
 body {
+  --sky-top: #c3ccd4;
+  --sky-bottom: #eef0f2;
+  --sky-ink: #17263a;
+  --ink: #17263a;
+  --ink-soft: #3b4b61;
+  --card-bg: rgba(255, 255, 255, 0.6);
+  --card-border: rgba(255, 255, 255, 0.75);
+  --inner-bg: rgba(255, 255, 255, 0.55);
+  --solid: #ffffff;
+  --bar-bg: rgba(255, 255, 255, 0.7);
+  --line: #a9bdd3;
+  --user-bg: #dcebfb;
+
   min-height: 100vh;
   font-family: var(--font-body);
   color: var(--ink);
   line-height: 1.55;
-  background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
-  background-attachment: fixed;
-  transition: background 1s ease;
+  transition:
+    --sky-top var(--fade), --sky-bottom var(--fade), --sky-ink var(--fade),
+    --ink var(--fade), --ink-soft var(--fade), --card-bg var(--fade),
+    --card-border var(--fade), --inner-bg var(--fade), --solid var(--fade),
+    --bar-bg var(--fade), --line var(--fade), --user-bg var(--fade);
 }
+
+body.weather-sunny {
+  --sky-top: #2f9bff;
+  --sky-bottom: #ffd45c;
+  --sky-ink: #06172c;
+  --ink: #12233a;
+  --ink-soft: #2f425c;
+  --card-bg: rgba(255, 255, 255, 0.62);
+}
+
+body.weather-breeze {
+  --sky-top: #35bfc0;
+  --sky-bottom: #cdee8c;
+  --sky-ink: #06242a;
+  --ink: #0f2b30;
+  --ink-soft: #2a474a;
+  --card-bg: rgba(255, 255, 255, 0.6);
+}
+
+body.weather-rain {
+  --sky-top: #263848;
+  --sky-bottom: #546a7e;
+  --sky-ink: #f4f8fc;
+  --ink: #0f1f31;
+  --ink-soft: #24364b;
+  --card-bg: rgba(228, 237, 246, 0.7);
+  --card-border: rgba(255, 255, 255, 0.45);
+  --bar-bg: rgba(228, 237, 246, 0.7);
+}
+
+body.weather-storm {
+  --sky-top: #03050f;
+  --sky-bottom: #151d38;
+  --sky-ink: #f5f7ff;
+  --ink: #f2f5ff;
+  --ink-soft: #c9d3ec;
+  --card-bg: rgba(22, 30, 56, 0.62);
+  --card-border: rgba(160, 180, 230, 0.28);
+  --inner-bg: rgba(8, 13, 30, 0.55);
+  --solid: #27324f;
+  --bar-bg: rgba(16, 22, 44, 0.7);
+  --line: #56668f;
+  --user-bg: #2c4a7c;
+}
+
+body.weather-fog { --blur: 18px; }
 
 .sr-only {
   position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -38,93 +108,202 @@ body {
 
 [hidden] { display: none !important; }
 
-/* ---------- 날씨별 하늘 ---------- */
-body.weather-sunny  { --sky-top: #8fcbf5; --sky-bottom: #fff4d6; }
-body.weather-breeze { --sky-top: #a9dcef; --sky-bottom: #e9f7ef; }
-body.weather-rain   { --sky-top: #9fb1c4; --sky-bottom: #dfe6ee; }
-body.weather-storm  { --sky-top: #7d8da3; --sky-bottom: #c9d0dc; }
-body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
-
+/* ---------- 하늘 레이어 ---------- */
 .sky {
   position: fixed; inset: 0; z-index: -1;
   overflow: hidden; pointer-events: none;
-}
-.sky > div { position: absolute; opacity: 0; transition: opacity 1s ease; }
-
-/* 해 */
-.sky-sun {
-  top: -80px; right: 8%;
-  width: 260px; height: 260px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 236, 160, 0.95) 0%, rgba(255, 220, 130, 0.45) 45%, rgba(255, 220, 130, 0) 70%);
-}
-.weather-sunny .sky-sun { opacity: 1; animation: sun-glow 6s ease-in-out infinite; }
-@keyframes sun-glow { 50% { transform: scale(1.06); } }
-
-/* 구름 */
-.sky-cloud {
-  width: 220px; height: 70px; border-radius: 70px;
-  background: rgba(255, 255, 255, 0.85);
-  filter: blur(2px);
-}
-.sky-cloud::before, .sky-cloud::after {
-  content: ""; position: absolute; background: inherit; border-radius: 50%;
-}
-.sky-cloud::before { width: 100px; height: 100px; top: -50px; left: 30px; }
-.sky-cloud::after  { width: 80px;  height: 80px;  top: -35px; left: 110px; }
-.sky-cloud--1 { top: 14%; left: -260px; }
-.sky-cloud--2 { top: 42%; left: -260px; transform: scale(0.7); }
-.sky-cloud--3 { top: 70%; left: -260px; transform: scale(0.85); }
-
-.weather-sunny .sky-cloud--1 { opacity: 0.8; animation: drift 90s linear infinite; }
-.weather-breeze .sky-cloud { opacity: 0.9; }
-.weather-breeze .sky-cloud--1 { animation: drift 40s linear infinite; }
-.weather-breeze .sky-cloud--2 { animation: drift 55s linear infinite -20s; }
-.weather-breeze .sky-cloud--3 { animation: drift 48s linear infinite -35s; }
-.weather-rain .sky-cloud, .weather-storm .sky-cloud { opacity: 0.55; background: rgba(230, 235, 242, 0.9); }
-.weather-rain .sky-cloud--1, .weather-storm .sky-cloud--1 { left: 5%; }
-.weather-rain .sky-cloud--2, .weather-storm .sky-cloud--2 { left: 60%; top: 8%; }
-.weather-rain .sky-cloud--3, .weather-storm .sky-cloud--3 { left: 30%; top: 2%; }
-
-@keyframes drift { to { transform: translateX(calc(100vw + 520px)); } }
-
-/* 빗줄기 */
-.sky-rain {
-  inset: -200px 0 0 0;
-  background-image: repeating-linear-gradient(
-    100deg,
-    transparent 0 18px,
-    rgba(255, 255, 255, 0.55) 18px 19px,
-    transparent 19px 46px
-  );
-  background-size: 100% 200px;
-}
-.weather-rain .sky-rain  { opacity: 0.7; animation: rain-fall 0.9s linear infinite; }
-.weather-storm .sky-rain { opacity: 0.9; animation: rain-fall 0.45s linear infinite; }
-@keyframes rain-fall { to { transform: translateY(200px); } }
-
-/* 폭풍의 번쩍임 (부드럽게) */
-.sky-flash { inset: 0; background: #fff; }
-.weather-storm .sky-flash { animation: flash 7s ease-out infinite; }
-@keyframes flash {
-  0%, 88%, 100% { opacity: 0; }
-  89% { opacity: 0.35; }
-  91% { opacity: 0.05; }
-  92% { opacity: 0.25; }
+  background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
 }
 
-/* 안개 */
-.sky-fog {
-  inset: -10%;
+/* 날씨별 연출 묶음: 해당 날씨일 때만 서서히 나타난다 */
+.fx {
+  position: absolute; inset: 0;
+  opacity: 0; visibility: hidden;
+  transition: opacity var(--fade) ease, visibility 0s linear var(--fade);
+}
+.weather-sunny  .fx-sunny,
+.weather-breeze .fx-breeze,
+.weather-rain   .fx-rain,
+.weather-storm  .fx-storm,
+.weather-fog    .fx-fog {
+  opacity: 1; visibility: visible;
+  transition: opacity var(--fade) ease;
+}
+.fx > div { position: absolute; }
+.particles { inset: 0; }
+.particles i { position: absolute; display: block; }
+
+/* ----- 햇살 ----- */
+.sun {
+  top: -110px; right: 4%;
+  width: 380px; height: 380px; border-radius: 50%;
+  background: radial-gradient(circle,
+    #fffdf0 0%, #fff08a 24%, rgba(255, 205, 60, 0.85) 38%,
+    rgba(255, 200, 60, 0.35) 54%, rgba(255, 200, 60, 0) 70%);
+  animation: sun-pulse 5s ease-in-out infinite;
+}
+.sun-rays {
+  top: -620px; right: calc(4% - 510px);
+  width: 1400px; height: 1400px; border-radius: 50%;
+  background: repeating-conic-gradient(
+    rgba(255, 245, 180, 0.6) 0deg 7deg,
+    rgba(255, 245, 180, 0) 11deg 20deg);
+  -webkit-mask-image: radial-gradient(circle, #000 12%, transparent 66%);
+  mask-image: radial-gradient(circle, #000 12%, transparent 66%);
+  animation: spin 60s linear infinite;
+}
+@keyframes sun-pulse { 50% { transform: scale(1.1); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.sparkle {
+  left: calc(var(--x) * 100%); top: calc(var(--y) * 100%);
+  width: calc(8px + var(--r) * 16px); aspect-ratio: 1;
+  background: #fffbe0;
+  /* 네 갈래 별 모양 */
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  animation: twinkle calc(3s + var(--r) * 4s) ease-in-out calc(var(--y) * -7s) infinite;
+}
+@keyframes twinkle {
+  0%, 100% { opacity: 0.15; transform: translateY(0) scale(0.6) rotate(0deg); }
+  50%      { opacity: 1;    transform: translateY(-34px) scale(1.15) rotate(45deg); }
+}
+
+/* ----- 구름 (산들바람·비·폭풍 공용) ----- */
+.cloud {
+  left: -340px;
+  width: 260px; height: 80px; border-radius: 80px;
+  background: var(--cloud);
+  filter: blur(3px);
+  animation: drift var(--speed) linear infinite;
+}
+.cloud::before, .cloud::after { content: ""; position: absolute; background: var(--cloud); border-radius: 50%; }
+.cloud::before { width: 120px; height: 120px; top: -60px; left: 36px; }
+.cloud::after  { width: 96px;  height: 96px;  top: -42px; left: 130px; }
+.cloud--1 { top: 13%; }
+.cloud--2 { top: 45%; scale: 0.75; }
+.cloud--3 { top: 74%; scale: 1.15; }
+@keyframes drift { to { transform: translateX(calc(100vw + 760px)); } }
+
+.fx-breeze .cloud { --cloud: rgba(255, 255, 255, 0.85); }
+.fx-breeze .cloud--1 { --speed: 38s; animation-delay: -10s; }
+.fx-breeze .cloud--2 { --speed: 52s; animation-delay: -31s; }
+.fx-breeze .cloud--3 { --speed: 45s; animation-delay: -23s; }
+
+.fx-rain .cloud { --cloud: rgba(72, 90, 108, 0.85); filter: blur(10px); }
+.fx-rain .cloud--1 { --speed: 60s; animation-delay: -18s; top: 9%; scale: 1.6; }
+.fx-rain .cloud--2 { --speed: 75s; animation-delay: -52s; top: 5%; scale: 2; }
+
+.fx-storm .cloud { --cloud: rgba(30, 38, 66, 0.92); filter: blur(9px); }
+.fx-storm .cloud--1 { --speed: 11s; animation-delay: -3s; top: 7%;  scale: 2.1; }
+.fx-storm .cloud--2 { --speed: 15s; animation-delay: -9s; top: 28%; scale: 1.5; }
+.fx-storm .cloud--3 { --speed: 9s;  animation-delay: -6s; top: 62%; scale: 1.8; }
+
+/* ----- 나뭇잎 ----- */
+.leaf {
+  left: -40px; top: calc(var(--y) * 100%);
+  width: calc(16px + var(--r) * 16px); aspect-ratio: 5 / 3;
+  border-radius: 100% 0 100% 0;
+  background: linear-gradient(135deg, #b9e45a, #3f9d4e);
+  animation: leaf-fly calc(11s + var(--r) * 10s) linear calc(var(--x) * -21s) infinite;
+}
+.leaf::after { /* 잎맥 */
+  content: ""; position: absolute; left: 12%; top: 50%;
+  width: 76%; height: 1px; background: rgba(255, 255, 255, 0.7);
+  transform: rotate(-29deg);
+}
+@keyframes leaf-fly {
+  0%   { transform: translate(0, 0) rotate(0deg); }
+  25%  { transform: translate(27vw, -45px) rotate(130deg); }
+  50%  { transform: translate(54vw, 15px) rotate(230deg); }
+  75%  { transform: translate(81vw, -30px) rotate(380deg); }
+  100% { transform: translate(112vw, 30px) rotate(520deg); }
+}
+
+/* ----- 빗줄기 ----- */
+.drop {
+  left: calc(var(--x) * 100%); top: -140px;
+  width: 1.5px; height: calc(40px + var(--r) * 45px);
+  background: linear-gradient(transparent, rgba(205, 228, 250, 0.85));
+  animation: fall calc(0.75s + var(--r) * 0.5s) linear calc(var(--y) * -1.3s) infinite;
+}
+@keyframes fall { to { transform: translateY(calc(100vh + 280px)); } }
+
+.fx-storm .rainfall { inset: -15% -30%; transform: rotate(22deg); } /* 비스듬히 */
+.fx-storm .drop {
+  width: 3px; height: calc(70px + var(--r) * 70px);
+  background: linear-gradient(transparent, rgba(180, 205, 255, 0.7));
+  border-radius: 3px;
+  animation-name: fall-storm;
+  animation-duration: calc(0.45s + var(--r) * 0.3s);
+}
+@keyframes fall-storm { to { transform: translateY(calc(130vh + 300px)); } }
+
+/* ----- 물결 (외부 이미지 없이 직접 그린 SVG) ----- */
+.wave {
+  left: 0; right: 0; bottom: 0;
+  background-repeat: repeat-x;
+}
+.wave--back {
+  height: 110px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='110' preserveAspectRatio='none'%3E%3Cpath d='M0 40 Q80 0 160 40 T320 40 V110 H0Z' fill='%237fa8c9' fill-opacity='0.55'/%3E%3C/svg%3E");
+  background-size: 320px 110px;
+  animation: wave-back 7s linear infinite;
+}
+.wave--front {
+  height: 70px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='70' preserveAspectRatio='none'%3E%3Cpath d='M0 28 Q60 4 120 28 T240 28 V70 H0Z' fill='%23a9cbe4' fill-opacity='0.65'/%3E%3C/svg%3E");
+  background-size: 240px 70px;
+  animation: wave-front 4.5s linear infinite;
+}
+@keyframes wave-back  { to { background-position-x: 320px; } }
+@keyframes wave-front { to { background-position-x: -240px; } }
+
+/* ----- 번개: JS가 .is-flash를 붙일 때마다 딱 한 번 밝아졌다 사라진다 ----- */
+.flash {
+  inset: 0; opacity: 0;
+  background: radial-gradient(ellipse at 70% 0%, #e4ecff, #8e9fd6 55%, #4a5a90);
+}
+.bolt {
+  top: 0; right: 16%;
+  width: 130px; height: 58vh; opacity: 0;
+  background: #f4f7ff;
+  clip-path: polygon(55% 0, 82% 0, 52% 36%, 78% 36%, 24% 100%, 40% 52%, 16% 52%);
+  filter: drop-shadow(0 0 18px #b9ccff);
+}
+.fx-storm.is-flash .flash { animation: flash-once 0.9s ease-out 1; }
+.fx-storm.is-flash .bolt  { animation: bolt-once 0.9s ease-out 1; }
+@keyframes flash-once { 0% { opacity: 0; } 12% { opacity: 0.4; } 100% { opacity: 0; } }
+@keyframes bolt-once  { 0% { opacity: 0; } 12% { opacity: 0.95; } 100% { opacity: 0; } }
+
+/* ----- 안개 ----- */
+.fog-layer {
+  left: -25%; width: 150%;
+  filter: blur(34px);
+  animation: fog-flow var(--speed) ease-in-out infinite alternate;
+}
+.fog-layer--1 {
+  --speed: 17s; top: 2%; height: 38%;
   background:
-    radial-gradient(ellipse at 20% 60%, rgba(255, 255, 255, 0.8), transparent 60%),
-    radial-gradient(ellipse at 80% 40%, rgba(255, 255, 255, 0.7), transparent 60%);
-  filter: blur(20px);
+    radial-gradient(ellipse 28% 50% at 20% 50%, #fff, transparent),
+    radial-gradient(ellipse 32% 40% at 70% 60%, #fff, transparent);
 }
-.weather-fog .sky-fog { opacity: 1; animation: fog-move 20s ease-in-out infinite alternate; }
-@keyframes fog-move { to { transform: translateX(4%); } }
+.fog-layer--2 {
+  --speed: 23s; top: 32%; height: 40%; animation-direction: alternate-reverse;
+  background:
+    radial-gradient(ellipse 36% 46% at 45% 50%, rgba(150, 163, 176, 0.65), transparent),
+    radial-gradient(ellipse 24% 50% at 85% 40%, #fff, transparent);
+}
+.fog-layer--3 {
+  --speed: 29s; top: 60%; height: 45%;
+  background:
+    radial-gradient(ellipse 34% 50% at 28% 55%, #fff, transparent),
+    radial-gradient(ellipse 30% 45% at 72% 45%, rgba(255, 255, 255, 0.95), transparent);
+}
+@keyframes fog-flow { from { transform: translateX(-12%); } to { transform: translateX(12%); } }
 
-@media (prefers-reduced-motion: reduce) {
-  .sky > div { animation: none !important; }
+/* 안개일 때는 카드 가장자리도 뿌옇게 (글자에는 흐림을 주지 않는다) */
+.weather-fog .card, .weather-fog .key-box {
+  box-shadow: 0 0 28px 8px rgba(255, 255, 255, 0.55);
 }
 
 /* ---------- 윤리 표시줄 ---------- */
@@ -132,9 +311,10 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 8px 24px;
-  background: rgba(255, 255, 255, 0.82);
-  backdrop-filter: blur(8px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.9);
+  background: var(--bar-bg);
+  -webkit-backdrop-filter: blur(var(--blur));
+  backdrop-filter: blur(var(--blur));
+  border-bottom: 1px solid var(--card-border);
   font-size: 0.85rem;
 }
 .disclaimer { margin: 0; flex: 1; color: var(--ink-soft); }
@@ -144,7 +324,7 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
   padding: 3px 10px; border-radius: 999px;
   font-weight: 500; white-space: nowrap;
 }
-.badge--device { background: #e3f5ea; color: #2f7a4d; }
+.badge--device { background: #e3f5ea; color: #1f6139; }
 .badge-dot { width: 8px; height: 8px; border-radius: 50%; background: #3fae6a; }
 
 /* ---------- 헤더 ---------- */
@@ -153,16 +333,19 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
   gap: 24px; flex-wrap: wrap;
   max-width: 1280px; margin: 0 auto; padding: 24px 24px 12px;
 }
+.brand { color: var(--sky-ink); }
 .brand-name {
   margin: 0; font-family: var(--font-brand); font-size: 2.2rem; font-weight: 400;
   letter-spacing: 0.02em;
 }
-.brand-tagline { margin: 2px 0 0; color: var(--ink-soft); }
+.brand-tagline { margin: 2px 0 0; font-weight: 500; }
 
 .key-box {
   padding: 12px 14px; border-radius: 14px;
   background: var(--card-bg); border: 1px solid var(--card-border);
   box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(var(--blur));
+  backdrop-filter: blur(var(--blur));
   font-size: 0.85rem;
 }
 .key-label { display: block; font-weight: 500; margin-bottom: 6px; }
@@ -170,9 +353,10 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
 .key-row--meta { justify-content: space-between; margin-top: 6px; gap: 12px; }
 .key-input {
   width: 220px; padding: 6px 10px;
-  border: 1px solid #c9d8e8; border-radius: 10px;
-  font: inherit; background: #fff; color: var(--ink);
+  border: 1px solid var(--line); border-radius: 10px;
+  font: inherit; background: var(--solid); color: var(--ink);
 }
+.key-input::placeholder, .chat-input::placeholder { color: var(--ink-soft); }
 .key-status { color: var(--ink-soft); }
 .check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 
@@ -180,16 +364,16 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
 .btn {
   font: inherit; cursor: pointer;
   padding: 10px 18px; border-radius: 12px; border: 1px solid transparent;
-  transition: background 0.2s, transform 0.1s;
+  transition: background-color 0.2s, transform 0.1s;
 }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn:focus-visible, .mode-tab:focus-visible { outline: 3px solid #9cc6f2; outline-offset: 2px; }
 .btn--small { padding: 6px 12px; font-size: 0.85rem; }
 .btn--primary { background: var(--accent); color: #fff; }
-.btn--primary:hover:not(:disabled) { background: #3b7fc4; }
-.btn--ghost { background: rgba(255, 255, 255, 0.7); border-color: #c9d8e8; color: var(--ink); }
-.btn--ghost:hover:not(:disabled) { background: #fff; }
+.btn--primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn--ghost { background: var(--inner-bg); border-color: var(--line); color: var(--ink); }
+.btn--ghost:hover:not(:disabled) { background: var(--solid); }
 
 /* ---------- 모드 탭 ---------- */
 .mode-tabs {
@@ -200,10 +384,12 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
   font: inherit; cursor: pointer;
   padding: 10px 20px; border-radius: 999px;
   border: 1px solid var(--card-border);
-  background: rgba(255, 255, 255, 0.5); color: var(--ink-soft);
+  background: var(--card-bg); color: var(--ink);
+  -webkit-backdrop-filter: blur(var(--blur));
+  backdrop-filter: blur(var(--blur));
 }
 .mode-tab[aria-selected="true"] {
-  background: #fff; color: var(--ink); font-weight: 700; box-shadow: var(--shadow);
+  background: var(--solid); font-weight: 700; box-shadow: var(--shadow);
 }
 
 /* ---------- 메인 ---------- */
@@ -216,18 +402,21 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
   align-items: stretch;
 }
 
+/* 유리 느낌 카드 */
 .card {
   display: flex; flex-direction: column; gap: 12px;
   padding: 18px; border-radius: var(--radius);
   background: var(--card-bg); border: 1px solid var(--card-border);
   box-shadow: var(--shadow);
-  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(var(--blur));
+  backdrop-filter: blur(var(--blur));
 }
 .card-title { margin: 0; font-size: 1.05rem; font-weight: 700; }
 
 .slot {
   display: grid; place-items: center; min-height: 90px;
-  border: 2px dashed #c9d8e8; border-radius: 14px;
+  border: 2px dashed var(--line); border-radius: 14px;
+  background: var(--inner-bg);
   color: var(--ink-soft); font-size: 0.85rem;
 }
 
@@ -235,7 +424,7 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
 .cam-frame {
   position: relative; aspect-ratio: 4 / 3;
   border-radius: 14px; overflow: hidden;
-  background: linear-gradient(135deg, #eef4fa, #dde9f5);
+  background: var(--inner-bg);
   display: grid; place-items: center;
 }
 .cam-video, .cam-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
@@ -244,18 +433,20 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
 /* V-A 지도 */
 .va-map { width: 100%; max-width: 340px; margin: 0 auto; }
 .va-map svg { width: 100%; height: auto; display: block; }
-.va-circle { fill: rgba(255, 255, 255, 0.6); stroke: #b9cde2; stroke-width: 1.5; }
-.va-axis { stroke: #c9d8e8; stroke-width: 1; stroke-dasharray: 3 3; }
-.va-quad { font-size: 11px; fill: var(--ink-soft); text-anchor: middle; }
-.va-label { font-size: 9px; fill: #8b9bb0; }
+.va-circle { fill: var(--inner-bg); stroke: var(--line); stroke-width: 1.5; }
+.va-axis { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; }
+.va-quad { font-size: 11px; fill: var(--ink); text-anchor: middle; }
+.va-label { font-size: 9px; fill: var(--ink-soft); }
 
+/* 날씨 카드 */
 .weather-card {
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.7);
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 14px 12px; border-radius: 14px; background: var(--inner-bg);
   text-align: center;
 }
-.weather-name { font-family: var(--font-brand); font-size: 1.4rem; }
-.weather-desc { color: var(--ink-soft); font-size: 0.85rem; }
+.weather-emoji { font-size: 3.4rem; line-height: 1.15; }
+.weather-name { font-family: var(--font-brand); font-size: 1.8rem; line-height: 1.3; }
+.weather-desc { font-size: 1.15rem; font-weight: 500; word-break: keep-all; }
 
 /* 챗봇 */
 .chat-log {
@@ -267,12 +458,13 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
   margin: 0; max-width: 85%; padding: 10px 14px;
   border-radius: 16px; font-size: 0.92rem;
 }
-.chat-msg--bot { align-self: flex-start; background: #fff; border-bottom-left-radius: 4px; }
-.chat-msg--user { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: 4px; }
+.chat-msg--bot { align-self: flex-start; background: var(--solid); border-bottom-left-radius: 4px; }
+.chat-msg--user { align-self: flex-end; background: var(--user-bg); border-bottom-right-radius: 4px; }
 .chat-form { display: flex; gap: 6px; }
 .chat-input {
   flex: 1; min-width: 0; padding: 8px 12px;
-  border: 1px solid #c9d8e8; border-radius: 12px; font: inherit; background: #fff;
+  border: 1px solid var(--line); border-radius: 12px; font: inherit;
+  background: var(--solid); color: var(--ink);
 }
 
 /* 준비 중 모드 */
@@ -283,12 +475,14 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
 /* 개발용 패널 */
 .dev-panel {
   margin-top: 20px; padding: 10px 14px; border-radius: 14px;
-  background: rgba(255, 255, 255, 0.45); font-size: 0.85rem; color: var(--ink-soft);
+  background: var(--card-bg); font-size: 0.85rem; color: var(--ink);
+  -webkit-backdrop-filter: blur(var(--blur));
+  backdrop-filter: blur(var(--blur));
 }
 .dev-panel summary { cursor: pointer; }
 .dev-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 
-/* ---------- 동의 화면 ---------- */
+/* ---------- 동의 화면 (날씨와 상관없이 항상 밝은 상자) ---------- */
 .consent {
   position: fixed; inset: 0; z-index: 100;
   display: grid; place-items: center; padding: 20px;
@@ -296,9 +490,15 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
   backdrop-filter: blur(6px);
 }
 .consent-box {
+  --ink: #17263a;
+  --ink-soft: #3b4b61;
+  --inner-bg: #ffffff;
+  --solid: #eef4fa;
+  --line: #a9bdd3;
   max-width: 480px; width: 100%;
   padding: 28px; border-radius: 24px;
-  background: #fff; box-shadow: 0 20px 60px rgba(60, 100, 150, 0.25);
+  background: #fff; color: var(--ink);
+  box-shadow: 0 20px 60px rgba(60, 100, 150, 0.25);
 }
 .consent-box h2 { margin: 0 0 8px; font-family: var(--font-brand); font-weight: 400; font-size: 1.5rem; }
 .consent-list { padding-left: 20px; margin: 12px 0; }
@@ -318,4 +518,10 @@ body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
   .key-box { width: 100%; }
   .key-input { flex: 1; width: auto; min-width: 0; }
   .mode-tab { flex: 1 1 40%; padding: 8px 10px; text-align: center; }
+}
+
+/* ---------- 움직임 줄이기: 번개·비·입자를 끄고 색만 바꾼다 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .fx *, .fx *::before, .fx *::after { animation: none !important; }
+  .particles, .wave, .flash, .bolt, .cloud, .sun-rays { display: none; }
 }

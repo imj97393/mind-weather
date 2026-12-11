@@ -14,13 +14,42 @@
 <body class="weather-fog">
   <!-- 하늘 배경 레이어 (날씨 클래스에 따라 바뀜) -->
   <div class="sky" aria-hidden="true">
-    <div class="sky-sun"></div>
-    <div class="sky-cloud sky-cloud--1"></div>
-    <div class="sky-cloud sky-cloud--2"></div>
-    <div class="sky-cloud sky-cloud--3"></div>
-    <div class="sky-rain"></div>
-    <div class="sky-flash"></div>
-    <div class="sky-fog"></div>
+    <!-- 햇살: 태양, 회전하는 빛줄기, 반짝이 -->
+    <div class="fx fx-sunny">
+      <div class="sun-rays"></div>
+      <div class="sun"></div>
+      <div class="particles" data-particle="sparkle" data-count="36"></div>
+    </div>
+    <!-- 산들바람: 흘러가는 구름과 나뭇잎 -->
+    <div class="fx fx-breeze">
+      <div class="cloud cloud--1"></div>
+      <div class="cloud cloud--2"></div>
+      <div class="cloud cloud--3"></div>
+      <div class="particles" data-particle="leaf" data-count="18"></div>
+    </div>
+    <!-- 비: 먹구름, 빗줄기, 아래 물결 -->
+    <div class="fx fx-rain">
+      <div class="cloud cloud--1"></div>
+      <div class="cloud cloud--2"></div>
+      <div class="particles rainfall" data-particle="drop" data-count="90"></div>
+      <div class="wave wave--back"></div>
+      <div class="wave wave--front"></div>
+    </div>
+    <!-- 폭풍: 빠른 먹구름, 굵은 비, 번개 -->
+    <div class="fx fx-storm">
+      <div class="cloud cloud--1"></div>
+      <div class="cloud cloud--2"></div>
+      <div class="cloud cloud--3"></div>
+      <div class="particles rainfall" data-particle="drop" data-count="120"></div>
+      <div class="bolt"></div>
+      <div class="flash"></div>
+    </div>
+    <!-- 안개: 겹겹의 안개 층 -->
+    <div class="fx fx-fog">
+      <div class="fog-layer fog-layer--1"></div>
+      <div class="fog-layer fog-layer--2"></div>
+      <div class="fog-layer fog-layer--3"></div>
+    </div>
   </div>
 
   <!-- 항상 보이는 윤리 표시줄 -->
@@ -92,9 +121,10 @@
               <text x="104" y="198" class="va-label">이완</text>
             </svg>
           </div>
-          <div class="weather-card" id="weather-card">
+          <div class="weather-card" id="weather-card" aria-live="polite">
+            <span class="weather-emoji" id="weather-emoji" aria-hidden="true">🌫️</span>
             <span class="weather-name" id="weather-name">옅은 안개</span>
-            <span class="weather-desc">아직 마음을 읽기 전이에요.</span>
+            <span class="weather-desc" id="weather-desc">아직 마음이 흐릿한 날</span>
           </div>
         </article>
 

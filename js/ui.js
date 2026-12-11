@@ -6,6 +6,16 @@ import { startCamera, stopCamera } from './vision.js';
 
 const CONSENT_KEY = 'mw_consent';
 const WEATHERS = Object.keys(WEATHER_NAMES);
+const WEATHER_MOODS = {
+  sunny: { emoji: '☀️', mood: '마음이 환하게 켜진 날' },
+  breeze: { emoji: '🍃', mood: '편안하게 흘러가는 날' },
+  rain: { emoji: '🌧️', mood: '기운이 가라앉은 날' },
+  storm: { emoji: '⛈️', mood: '마음이 거세게 출렁이는 날' },
+  fog: { emoji: '🌫️', mood: '아직 마음이 흐릿한 날' },
+};
+
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let lightningTimer = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -13,6 +23,7 @@ export function initUI() {
   initTabs();
   initKeyBox();
   initCamera();
+  initParticles();
   initDevWeather();
   setWeather(state.emotion.weather);
 }
@@ -50,6 +61,38 @@ export function setWeather(weather) {
   state.emotion.weather = weather;
   WEATHERS.forEach((w) => document.body.classList.toggle(`weather-${w}`, w === weather));
   $('weather-name').textContent = WEATHER_NAMES[weather];
+  $('weather-emoji').textContent = WEATHER_MOODS[weather].emoji;
+  $('weather-desc').textContent = WEATHER_MOODS[weather].mood;
+  scheduleLightning();
+}
+
+// 반짝이·나뭇잎·빗방울을 무작위 위치에 만든다. 움직임은 CSS가 담당한다.
+function initParticles() {
+  document.querySelectorAll('[data-particle]').forEach((box) => {
+    for (let i = 0; i < Number(box.dataset.count); i += 1) {
+      const p = document.createElement('i');
+      p.className = box.dataset.particle;
+      p.style.setProperty('--x', Math.random());
+      p.style.setProperty('--y', Math.random());
+      p.style.setProperty('--r', Math.random()); // 크기·속도·시작 시점의 개인차
+      box.append(p);
+    }
+  });
+}
+
+// 폭풍일 때 4~8초 간격으로 번개를 한 번씩만 친다. 움직임 줄이기 설정이면 치지 않는다.
+function scheduleLightning() {
+  clearTimeout(lightningTimer);
+  const storm = document.querySelector('.fx-storm');
+  storm.classList.remove('is-flash');
+  if (state.emotion.weather !== 'storm') return;
+
+  lightningTimer = setTimeout(() => {
+    scheduleLightning();
+    if (reducedMotion.matches) return;
+    void storm.offsetWidth; // 애니메이션을 처음부터 다시 시작
+    storm.classList.add('is-flash');
+  }, 4000 + Math.random() * 4000);
 }
 
 function initDevWeather() {
