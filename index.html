@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>마음 날씨 — 표정과 말로 읽는 나의 공부 컨디션</title>
   <meta name="description" content="웹캠 표정과 대화로 지금 마음을 날씨로 보여 주는 공부 메이트. 얼굴 영상은 브라우저 안에서만 처리됩니다.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%98%81%EF%B8%8F%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
@@ -98,10 +99,28 @@
           <h2 class="card-title" id="cam-title">내 표정</h2>
           <div class="cam-frame">
             <video id="cam-video" class="cam-video" playsinline muted hidden></video>
-            <canvas id="cam-overlay" class="cam-overlay" hidden></canvas>
-            <p class="cam-placeholder" id="cam-placeholder">카메라가 꺼져 있어요.<br>표정 인식은 다음 단계에서 연결됩니다.</p>
+            <canvas id="cam-overlay" class="cam-overlay" hidden aria-hidden="true"></canvas>
+            <p class="cam-placeholder" id="cam-placeholder">카메라가 꺼져 있어요.</p>
+            <p class="cam-notice" id="cam-notice" role="status" hidden></p>
+            <div class="calib" id="calib" hidden>
+              <p class="calib-text">무표정으로 2초만 있어 주세요</p>
+              <div class="calib-track" role="progressbar" aria-label="기준선 맞추기 진행" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="calib-track">
+                <span class="calib-fill" id="calib-fill"></span>
+              </div>
+            </div>
           </div>
-          <div class="slot" id="emotion-bars">6감정 확률 자리</div>
+          <div class="cam-controls">
+            <button type="button" class="btn btn--primary btn--small" id="cam-button" aria-pressed="false">카메라 켜기</button>
+            <button type="button" class="btn btn--ghost btn--small" id="recalib" disabled>기준선 다시 맞추기</button>
+          </div>
+          <div class="emotion-box" id="emotion-box">
+            <div class="emotion-head">
+              <span class="emotion-top" id="emotion-top">—</span>
+              <span class="emotion-conf" id="emotion-conf">확신도 —</span>
+            </div>
+            <p class="emotion-note" id="emotion-note">카메라를 켜면 여기에 표정 감정이 나타나요.</p>
+            <ul class="emotion-bars" id="emotion-bars" aria-label="6감정 확률"></ul>
+          </div>
         </article>
 
         <article class="card card--map" aria-labelledby="map-title">
@@ -151,6 +170,25 @@
           <button type="button" class="btn btn--ghost btn--small" data-weather="fog">안개</button>
         </div>
       </details>
+
+      <details class="dev-panel">
+        <summary>개발용: 감정 시뮬레이션 (카메라 없이 시연·테스트)</summary>
+        <div class="sim">
+          <label class="check"><input type="checkbox" id="sim-on"> 시뮬레이션 켜기 — 켜 있는 동안 카메라 결과 대신 아래 값을 씀</label>
+          <p class="sim-help">각 슬라이더는 감정 점수(0~1)예요. 카메라와 같은 softmax·확신도 계산을 거쳐 표정 카드에 나타나요.</p>
+          <div class="sim-sliders" id="sim-sliders"></div>
+          <div class="dev-buttons" id="sim-presets">
+            <button type="button" class="btn btn--ghost btn--small" data-preset="joy">기쁨</button>
+            <button type="button" class="btn btn--ghost btn--small" data-preset="sad">슬픔</button>
+            <button type="button" class="btn btn--ghost btn--small" data-preset="angry">화남</button>
+            <button type="button" class="btn btn--ghost btn--small" data-preset="surprise">놀람</button>
+            <button type="button" class="btn btn--ghost btn--small" data-preset="fear">두려움</button>
+            <button type="button" class="btn btn--ghost btn--small" data-preset="neutral">평온</button>
+            <button type="button" class="btn btn--ghost btn--small" data-preset="mixed">애매함</button>
+          </div>
+        </div>
+        <p class="sim-fps">얼굴 인식 속도: <span id="vision-fps">—</span></p>
+      </details>
     </section>
 
     <!-- ② 집중 모드 -->
@@ -188,9 +226,9 @@
         <li>서버(Gemini)로는 <strong>감정 숫자와 내가 쓴 글만</strong> 가요.</li>
         <li>카메라는 <strong>언제든 위쪽 버튼으로 끌 수 있어요.</strong></li>
       </ul>
-      <p class="consent-note">카메라 없이 시작해도 대화는 할 수 있어요.</p>
+      <p class="consent-note">동의해도 카메라는 바로 켜지지 않아요. "카메라 켜기" 버튼을 눌렀을 때만 켜져요.<br>카메라 없이 시작해도 대화는 할 수 있어요.</p>
       <div class="consent-actions">
-        <button type="button" class="btn btn--primary" id="consent-agree">동의하고 시작</button>
+        <button type="button" class="btn btn--primary" id="consent-agree">동의하기</button>
         <button type="button" class="btn btn--ghost" id="consent-skip">카메라 없이 시작</button>
       </div>
     </div>

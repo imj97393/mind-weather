@@ -1,8 +1,12 @@
-// 화면 틀: 모드 탭, 카메라 동의, API 키 입력, 카메라 버튼, 날씨 배경
+// 화면 틀: 모드 탭, 카메라 동의, API 키 입력, 카메라 버튼, 날씨 배경, 표정 카드, 개발용 시뮬레이션
+// 표정 카드는 state(state.emotion, state.vision)만 읽어서 그린다.
 import { state } from './state.js';
-import { WEATHER_NAMES } from './emotion.js';
+import {
+  WEATHER_NAMES, EMOTIONS, EMOTION_NAMES, LOW_CONFIDENCE,
+  analyzeScores, setEmotion, clearEmotion,
+} from './emotion.js';
 import { loadApiKey, isKeyRemembered, saveApiKey, clearApiKey } from './chat.js';
-import { startCamera, stopCamera } from './vision.js';
+import { startCamera, stopCamera, recalibrate } from './vision.js';
 
 const CONSENT_KEY = 'mw_consent';
 const WEATHERS = Object.keys(WEATHER_NAMES);
@@ -13,6 +17,8 @@ const WEATHER_MOODS = {
   storm: { emoji: '⛈️', mood: '마음이 거세게 출렁이는 날' },
   fog: { emoji: '🌫️', mood: '아직 마음이 흐릿한 날' },
 };
+
+const RENDER_INTERVAL_MS = 100; // 표정 카드는 초당 10회만 다시 그린다(프레임마다 DOM을 고치지 않음)
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let lightningTimer = null;
@@ -25,7 +31,11 @@ export function initUI() {
   initCamera();
   initParticles();
   initDevWeather();
+  initEmotionCard();
+  initSimulation();
   setWeather(state.emotion.weather);
+  setInterval(renderTick, RENDER_INTERVAL_MS);
+  renderTick();
 }
 
 /* ---------- 모드 탭 ---------- */
@@ -145,36 +155,38 @@ function showKeyStatus(text) {
   $('key-status').textContent = text;
 }
 
-/* ---------- 카메라 동의와 켜기/끄기 ---------- */
+/* ---------- 카메라 동의와 켜기/끄기 ----------
+   동의는 "써도 된다"는 허락일 뿐, 카메라는 "카메라 켜기" 버튼을 눌렀을 때만 켠다(자동 시작 금지). */
 function initCamera() {
-  const consent = $('consent');
-
-  $('consent-agree').addEventListener('click', async () => {
+  $('consent-agree').addEventListener('click', () => {
     setConsent('granted');
-    consent.hidden = true;
-    await turnCameraOn();
+    closeConsent();
   });
 
   $('consent-skip').addEventListener('click', () => {
     setConsent('declined');
-    consent.hidden = true;
-    $('camera-toggle').focus();
+    closeConsent();
   });
 
-  $('camera-toggle').addEventListener('click', async () => {
-    if (state.app.cameraOn) {
-      stopCamera();
-      renderCamera();
-    } else if (state.app.consent !== 'granted') {
-      openConsent(); // 동의 전에는 카메라를 켜지 않는다
-    } else {
-      await turnCameraOn();
-    }
-  });
+  $('camera-toggle').addEventListener('click', onCameraButton);
+  $('cam-button').addEventListener('click', onCameraButton);
+  $('recalib').addEventListener('click', recalibrate);
 
   state.app.consent = localStorage.getItem(CONSENT_KEY);
   if (!state.app.consent) openConsent();
-  renderCamera();
+}
+
+async function onCameraButton() {
+  if (state.app.cameraOn || state.vision.status === 'starting') {
+    stopCamera();
+  } else if (state.app.consent !== 'granted') {
+    openConsent(); // 동의 전에는 카메라를 켜지 않는다
+  } else {
+    const p = startCamera();
+    renderTick();
+    await p;
+  }
+  renderTick();
 }
 
 function openConsent() {
@@ -182,28 +194,185 @@ function openConsent() {
   $('consent-agree').focus();
 }
 
+function closeConsent() {
+  $('consent').hidden = true;
+  renderTick();
+  $('cam-button').focus();
+}
+
 function setConsent(value) {
   state.app.consent = value;
   localStorage.setItem(CONSENT_KEY, value);
 }
 
-async function turnCameraOn() {
-  const ok = await startCamera();
-  renderCamera(ok ? null : '카메라 연결은 다음 단계에서 준비돼요.');
+/* ---------- 표정 카드 ---------- */
+const bars = {}; // emotion → { fill, value }
+const shown = {}; // 마지막으로 그린 값. 같으면 DOM을 건드리지 않는다
+
+function initEmotionCard() {
+  const list = $('emotion-bars');
+  for (const e of EMOTIONS) {
+    const li = document.createElement('li');
+    li.className = `emo emo--${e}`;
+    li.innerHTML = '<span class="emo-name"></span><span class="emo-track"><span class="emo-fill"></span></span><span class="emo-value">0%</span>';
+    li.querySelector('.emo-name').textContent = EMOTION_NAMES[e];
+    list.append(li);
+    bars[e] = { fill: li.querySelector('.emo-fill'), value: li.querySelector('.emo-value'), li };
+  }
 }
 
-function renderCamera(message) {
-  const on = state.app.cameraOn;
-  const btn = $('camera-toggle');
-  btn.textContent = on ? '카메라 끄기' : '카메라 켜기';
-  btn.setAttribute('aria-pressed', String(on));
+// 값이 바뀐 경우에만 DOM에 쓴다.
+function put(key, value, apply) {
+  if (shown[key] === value) return;
+  shown[key] = value;
+  apply(value);
+}
 
-  const placeholder = $('cam-placeholder');
-  placeholder.hidden = on;
-  if (!on) {
-    placeholder.textContent = message
-      || (state.app.consent === 'granted'
-        ? '카메라가 꺼져 있어요. 위쪽 버튼으로 켤 수 있어요.'
-        : '카메라 없이 쓰는 중이에요. 대화는 그대로 할 수 있어요.');
+function renderTick() {
+  renderCamera();
+  renderEmotion();
+}
+
+function renderCamera() {
+  const v = state.vision;
+  const on = state.app.cameraOn;
+  const busy = v.status === 'starting';
+
+  put('camOn', `${on}|${busy}`, () => {
+    const label = on || busy ? '카메라 끄기' : '카메라 켜기';
+    for (const btn of [$('camera-toggle'), $('cam-button')]) {
+      btn.textContent = label;
+      btn.setAttribute('aria-pressed', String(on));
+    }
+    $('cam-video').hidden = !on;
+    $('cam-overlay').hidden = !on;
+    $('cam-placeholder').hidden = on;
+  });
+
+  // 카메라가 꺼져 있을 때의 안내
+  let placeholder;
+  if (v.status === 'error' && !on) placeholder = v.message;
+  else if (busy) placeholder = v.message;
+  else if (state.app.consent === 'granted') placeholder = '카메라가 꺼져 있어요. "카메라 켜기"를 눌러 주세요.';
+  else placeholder = '카메라 없이 쓰는 중이에요. 대화는 그대로 할 수 있어요.';
+  put('placeholder', placeholder, (t) => { $('cam-placeholder').textContent = t; });
+
+  // 영상 위 안내: 모델 불러오는 중, 오류, 얼굴 없음
+  let notice = '';
+  if (on) {
+    if (v.status === 'loading' || v.status === 'error') notice = v.message;
+    else if (v.faceDetected === false) notice = '얼굴이 보이지 않아요. 화면 가운데로 와 주세요.';
   }
+  put('notice', notice, (t) => {
+    $('cam-notice').textContent = t;
+    $('cam-notice').hidden = !t;
+  });
+
+  const calibrating = on && v.status === 'calibrating';
+  put('calib', calibrating, (c) => { $('calib').hidden = !c; });
+  const pct = Math.round(v.calibProgress * 100);
+  put('calibPct', pct, (n) => {
+    $('calib-fill').style.transform = `scaleX(${n / 100})`;
+    $('calib-track').setAttribute('aria-valuenow', String(n));
+  });
+
+  put('recalib', on && (v.status === 'calibrating' || v.status === 'running'), (ok) => { $('recalib').disabled = !ok; });
+  put('fps', on ? `${v.fps}회/초` : '—', (t) => { $('vision-fps').textContent = t; });
+}
+
+function renderEmotion() {
+  const em = state.emotion;
+  const has = em.source !== null && em.currentEmotion !== null;
+
+  for (const e of EMOTIONS) {
+    const pct = has ? Math.round(em.probs[e] * 100) : 0;
+    put(`bar-${e}`, pct, (n) => {
+      bars[e].fill.style.transform = `scaleX(${n / 100})`;
+      bars[e].value.textContent = `${n}%`;
+    });
+    put(`top-${e}`, has && em.currentEmotion === e, (t) => bars[e].li.classList.toggle('is-top', t));
+  }
+
+  put('top', has ? EMOTION_NAMES[em.currentEmotion] : '—', (t) => { $('emotion-top').textContent = t; });
+  const conf = has ? Math.round(em.confidence * 100) : null;
+  put('conf', conf, (n) => { $('emotion-conf').textContent = n === null ? '확신도 —' : `확신도 ${n}%`; });
+
+  let note = '';
+  if (!has) {
+    if (state.app.cameraOn && state.vision.status === 'calibrating') note = '기준선을 맞추는 중이에요.';
+    else if (state.app.cameraOn && state.vision.status !== 'error') note = '얼굴을 읽을 준비를 하고 있어요.';
+    else note = '카메라를 켜면 여기에 표정 감정이 나타나요.';
+  } else if (em.confidence < LOW_CONFIDENCE) {
+    note = '아직 확실하지 않아요';
+  } else if (em.source === 'sim') {
+    note = '시뮬레이션 값이에요 (개발용)';
+  }
+  put('note', note, (t) => {
+    $('emotion-note').textContent = t;
+    $('emotion-note').hidden = !t;
+  });
+}
+
+/* ---------- 개발용: 감정 시뮬레이션 ----------
+   카메라가 없어도 같은 계산(softmax → 확신도)을 거쳐 같은 state.emotion을 채운다. */
+const SIM_PRESETS = {
+  joy: { joy: 0.8, neutral: 0.2 },
+  sad: { sad: 0.7, neutral: 0.3 },
+  angry: { angry: 0.7, neutral: 0.3 },
+  surprise: { surprise: 0.8, fear: 0.2, neutral: 0.2 },
+  fear: { fear: 0.7, surprise: 0.3, neutral: 0.3 },
+  neutral: { neutral: 0.9 },
+  mixed: { joy: 0.4, sad: 0.35, angry: 0.3, surprise: 0.3, fear: 0.35, neutral: 0.4 }, // 확신도가 낮은 예
+};
+const simInputs = {};
+
+function initSimulation() {
+  const box = $('sim-sliders');
+  for (const e of EMOTIONS) {
+    const id = `sim-${e}`;
+    const row = document.createElement('div');
+    row.className = 'sim-row';
+    row.innerHTML = `<label for="${id}"></label><input type="range" id="${id}" min="0" max="1" step="0.05" value="0"><output for="${id}">0.00</output>`;
+    row.querySelector('label').textContent = EMOTION_NAMES[e];
+    box.append(row);
+    const input = row.querySelector('input');
+    input.addEventListener('input', () => {
+      row.querySelector('output').textContent = Number(input.value).toFixed(2);
+      applySimulation();
+    });
+    simInputs[e] = input;
+  }
+  setSimValues(SIM_PRESETS.neutral);
+
+  $('sim-on').addEventListener('change', (ev) => {
+    state.app.simulate = ev.target.checked;
+    if (state.app.simulate) applySimulation();
+    else clearEmotion(); // 카메라가 켜 있으면 다음 프레임부터 다시 카메라 값으로 채워진다
+    renderTick();
+  });
+
+  $('sim-presets').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-preset]');
+    if (!btn) return;
+    setSimValues(SIM_PRESETS[btn.dataset.preset]);
+    if (!state.app.simulate) {
+      $('sim-on').checked = true;
+      state.app.simulate = true;
+    }
+    applySimulation();
+  });
+}
+
+function setSimValues(preset) {
+  for (const e of EMOTIONS) {
+    simInputs[e].value = preset[e] ?? 0;
+    simInputs[e].nextElementSibling.textContent = Number(simInputs[e].value).toFixed(2);
+  }
+}
+
+function applySimulation() {
+  if (!state.app.simulate) return;
+  const scores = Object.fromEntries(EMOTIONS.map((e) => [e, Number(simInputs[e].value)]));
+  setEmotion(analyzeScores(scores), 'sim');
+  renderTick();
 }

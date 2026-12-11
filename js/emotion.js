@@ -1,4 +1,24 @@
-// 블렌드셰이프 → AU → 6감정 확률 → V-A → 날씨 (다음 단계에서 구현, PLAN.md 3.1~3.2)
+// 블렌드셰이프 → FACS AU 그룹 → 기준선 보정 → 6감정 점수 → softmax → 확신도 (PLAN.md 3.1)
+// V-A 좌표와 날씨(PLAN.md 3.2)는 다음 단계에서 이 파일에 이어서 구현한다.
+//
+// AU 규칙의 출처 구분 (기획서 2장 표와 notes/ai_usage.md에 같은 내용)
+//   [수업]  9주차 강의자료 「FACS」: 기쁨 AU6+AU12(p.7·8), 슬픔 AU1+AU4+AU15(p.8),
+//           AU4 = 분노·집중(p.7), AU1 = 놀람·슬픔(p.7)
+//   [외부]  수업 자료에 없는 조합. Ekman & Friesen의 FACS 문헌(감정별 AU 원형, EMFACS)에 근거:
+//           분노의 AU23/24, 놀람의 AU2·AU5·AU26, 두려움 전체(AU1+2+4+5+20)
+//   [설계]  평온(다른 점수가 모두 낮을 때), 슬픔 AU4의 조건부 반영, softmax 온도, 확신도 기준
+import { state } from './state.js';
+
+export const EMOTIONS = ['joy', 'sad', 'angry', 'surprise', 'fear', 'neutral'];
+
+export const EMOTION_NAMES = {
+  joy: '기쁨',
+  sad: '슬픔',
+  angry: '화남',
+  surprise: '놀람',
+  fear: '두려움',
+  neutral: '평온',
+};
 
 export const WEATHER_NAMES = {
   sunny: '햇살',
@@ -7,3 +27,147 @@ export const WEATHER_NAMES = {
   storm: '폭풍',
   fog: '옅은 안개',
 };
+
+export const BASELINE_MS = 2000;      // 기준선: 무표정 2초 평균 (PLAN 3.1)
+const SOFTMAX_TEMPERATURE = 0.15;     // 점수(0~1) 차이를 확률로 바꿀 때의 온도. 작을수록 한 감정에 쏠린다
+const SAD_AU4_GATE = 0.15;            // AU1이나 AU15가 이만큼 있어야 AU4를 슬픔에 다 반영
+export const LOW_CONFIDENCE = 0.4;    // 이보다 낮으면 "아직 확실하지 않아요"
+
+/* ---------- 1. 블렌드셰이프 → AU 그룹 ---------- */
+// 좌우가 나뉜 블렌드셰이프는 평균을 낸다. 값은 모두 0~1.
+export function blendshapesToAU(categories) {
+  const b = {};
+  for (const c of categories) b[c.categoryName] = c.score;
+  const pair = (name) => ((b[`${name}Left`] ?? 0) + (b[`${name}Right`] ?? 0)) / 2;
+
+  return {
+    AU1: b.browInnerUp ?? 0,   // 안쪽 눈썹 올리기
+    AU2: pair('browOuterUp'),  // 바깥 눈썹 올리기
+    AU4: pair('browDown'),     // 눈썹 내리기
+    AU5: pair('eyeWide'),      // 위 눈꺼풀 올리기(눈 크게)
+    AU6: pair('cheekSquint'),  // 뺨 올리기
+    AU12: pair('mouthSmile'),  // 입꼬리 올리기
+    AU15: pair('mouthFrown'),  // 입꼬리 내리기
+    AU20: pair('mouthStretch'), // 입술 옆으로 당기기
+    AU23_24: pair('mouthPress'), // 입술 조이기·누르기
+    AU26: b.jawOpen ?? 0,      // 턱 내리기(입 벌림)
+  };
+}
+
+/* ---------- 2. 기준선 보정 ---------- */
+// 얼굴이 보이는 동안의 시간만 세서 2초 동안 AU를 평균 낸다.
+export class Calibrator {
+  constructor(durationMs = BASELINE_MS) {
+    this.durationMs = durationMs;
+    this.reset();
+  }
+
+  reset() {
+    this.elapsed = 0;
+    this.sum = null;
+    this.frames = 0;
+    this.baseline = null;
+  }
+
+  get ready() { return this.baseline !== null; }
+
+  get progress() { return Math.min(1, this.elapsed / this.durationMs); }
+
+  add(au, dtMs) {
+    if (this.ready) return;
+    this.sum ??= Object.fromEntries(Object.keys(au).map((k) => [k, 0]));
+    for (const k in au) this.sum[k] += au[k];
+    this.frames += 1;
+    this.elapsed += dtMs;
+    if (this.elapsed >= this.durationMs) {
+      this.baseline = Object.fromEntries(Object.entries(this.sum).map(([k, v]) => [k, v / this.frames]));
+    }
+  }
+}
+
+// 무표정 평균을 빼고, 음수는 0으로 자른다(기본 얼굴보다 덜 움직인 것은 신호로 보지 않음).
+export function correctAU(au, baseline) {
+  const out = {};
+  for (const k in au) out[k] = Math.max(0, au[k] - (baseline?.[k] ?? 0));
+  return out;
+}
+
+// 프레임마다 튀는 값을 줄이는 지수 이동 평균. alpha가 클수록 새 값을 많이 따른다.
+export function smoothAU(prev, next, alpha) {
+  if (!prev) return { ...next };
+  const out = {};
+  for (const k in next) out[k] = prev[k] + (next[k] - prev[k]) * alpha;
+  return out;
+}
+
+/* ---------- 3. AU → 6감정 점수 (PLAN 3.1, 같은 가중치의 평균) ---------- */
+const mean = (...xs) => xs.reduce((a, x) => a + x, 0) / xs.length;
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+
+export function scoreEmotions(au) {
+  // 슬픔의 AU4는 분노·혼란 신호와 겹치므로 AU1이나 AU15가 함께 있을 때만 반영한다.
+  // 갑자기 튀지 않도록 0~1 사이로 서서히 열리는 문(gate)으로 만든다.
+  const sadGate = clamp01(Math.max(au.AU1, au.AU15) / SAD_AU4_GATE);
+
+  const scores = {
+    joy: mean(au.AU6, au.AU12),                              // [수업] p.7·8
+    sad: mean(au.AU1, au.AU4 * sadGate, au.AU15),             // [수업] p.8 (AU4 조건부는 [설계])
+    angry: mean(au.AU4, au.AU23_24),                         // AU4 [수업] p.7, AU23/24 [외부]
+    surprise: mean(au.AU1, au.AU2, au.AU5, au.AU26),         // AU1 [수업] p.7, AU2·5·26 [외부]
+    fear: mean(au.AU1, au.AU2, au.AU4, au.AU5, au.AU20),     // 전부 [외부]: 수업 자료에 두려움 AU 설명 없음
+  };
+  // 평온: 위 점수가 모두 낮을 때 높다 [설계]
+  scores.neutral = 1 - Math.max(...Object.values(scores));
+  for (const k in scores) scores[k] = clamp01(scores[k]);
+  return scores;
+}
+
+/* ---------- 4. softmax 확률 + 섀넌 엔트로피 확신도 ---------- */
+export function softmax(scores, temperature = SOFTMAX_TEMPERATURE) {
+  const logits = EMOTIONS.map((e) => (scores[e] ?? 0) / temperature);
+  const max = Math.max(...logits);
+  const exps = logits.map((l) => Math.exp(l - max));
+  const sum = exps.reduce((a, x) => a + x, 0);
+  return Object.fromEntries(EMOTIONS.map((e, i) => [e, exps[i] / sum]));
+}
+
+// H = −Σ p log p 를 최대 엔트로피 log 6으로 나눠 0~1로 만든 뒤 뒤집는다.
+// 1 = 한 감정이 뚜렷함, 0 = 여섯 감정이 똑같이 애매함.
+export function confidenceFromProbs(probs) {
+  let h = 0;
+  for (const e of EMOTIONS) {
+    const p = probs[e];
+    if (p > 0) h -= p * Math.log(p);
+  }
+  return clamp01(1 - h / Math.log(EMOTIONS.length));
+}
+
+export function analyzeScores(scores) {
+  const probs = softmax(scores);
+  const currentEmotion = EMOTIONS.reduce((best, e) => (probs[e] > probs[best] ? e : best), EMOTIONS[0]);
+  return { currentEmotion, probs, confidence: confidenceFromProbs(probs) };
+}
+
+/* ---------- 5. state.emotion에 쓰기 (표정 감정을 쓰는 곳은 여기 하나뿐) ---------- */
+// source: 'camera'(웹캠) | 'sim'(개발용 시뮬레이션)
+export function setEmotion({ currentEmotion, probs, confidence }, source) {
+  const em = state.emotion;
+  em.currentEmotion = currentEmotion;
+  for (const e of EMOTIONS) em.probs[e] = probs[e];
+  em.confidence = confidence;
+  em.source = source;
+  em.updatedAt = Date.now();
+  // valence·arousal은 다음 단계(PLAN 3.2)에서 채운다.
+}
+
+// 카메라를 끄거나 기준선을 다시 맞출 때: 표정 정보 없음으로 되돌린다.
+export function clearEmotion() {
+  const em = state.emotion;
+  em.currentEmotion = null;
+  for (const e of EMOTIONS) em.probs[e] = 0;
+  em.confidence = 0;
+  em.source = null;
+  em.updatedAt = Date.now();
+  em.valence = null;
+  em.arousal = null;
+}
