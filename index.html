@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>마음 날씨 — 표정과 말로 읽는 나의 공부 컨디션</title>
+  <meta name="description" content="웹캠 표정과 대화로 지금 마음을 날씨로 보여 주는 공부 메이트. 얼굴 영상은 브라우저 안에서만 처리됩니다.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body class="weather-fog">
+  <!-- 하늘 배경 레이어 (날씨 클래스에 따라 바뀜) -->
+  <div class="sky" aria-hidden="true">
+    <div class="sky-sun"></div>
+    <div class="sky-cloud sky-cloud--1"></div>
+    <div class="sky-cloud sky-cloud--2"></div>
+    <div class="sky-cloud sky-cloud--3"></div>
+    <div class="sky-rain"></div>
+    <div class="sky-flash"></div>
+    <div class="sky-fog"></div>
+  </div>
+
+  <!-- 항상 보이는 윤리 표시줄 -->
+  <div class="ethics-bar" role="note">
+    <span class="badge badge--device" title="얼굴 영상은 이 브라우저 안에서만 처리되며 저장·전송되지 않습니다.">
+      <span class="badge-dot" aria-hidden="true"></span>온디바이스 처리
+    </span>
+    <p class="disclaimer">이 서비스는 공부 컨디션을 돌아보는 도구이며, 전문 의료·심리 상담을 대체하지 않습니다.</p>
+    <button type="button" id="camera-toggle" class="btn btn--ghost btn--small" aria-pressed="false">카메라 켜기</button>
+  </div>
+
+  <header class="app-header">
+    <div class="brand">
+      <h1 class="brand-name">마음 날씨</h1>
+      <p class="brand-tagline">표정과 말로 읽는 나의 공부 컨디션</p>
+    </div>
+
+    <form class="key-box" id="key-form" autocomplete="off">
+      <label class="key-label" for="api-key">Gemini API 키</label>
+      <div class="key-row">
+        <input type="password" id="api-key" class="key-input" placeholder="키를 붙여 넣으세요" spellcheck="false" autocomplete="off">
+        <button type="submit" class="btn btn--primary btn--small">저장</button>
+        <button type="button" id="key-clear" class="btn btn--ghost btn--small">삭제</button>
+      </div>
+      <div class="key-row key-row--meta">
+        <label class="check">
+          <input type="checkbox" id="key-remember"> 이 기기에 기억하기
+        </label>
+        <span class="key-status" id="key-status" aria-live="polite">저장된 키 없음</span>
+      </div>
+    </form>
+  </header>
+
+  <nav class="mode-tabs" role="tablist" aria-label="모드 선택">
+    <button type="button" role="tab" class="mode-tab" id="tab-weather" data-mode="weather" aria-controls="mode-weather" aria-selected="true">마음 날씨</button>
+    <button type="button" role="tab" class="mode-tab" id="tab-focus" data-mode="focus" aria-controls="mode-focus" aria-selected="false" tabindex="-1">집중 모드</button>
+    <button type="button" role="tab" class="mode-tab" id="tab-tools" data-mode="tools" aria-controls="mode-tools" aria-selected="false" tabindex="-1">마음 쉼터</button>
+    <button type="button" role="tab" class="mode-tab" id="tab-timeline" data-mode="timeline" aria-controls="mode-timeline" aria-selected="false" tabindex="-1">마음 일지</button>
+  </nav>
+
+  <main class="app-main">
+    <!-- ① 마음 날씨 (메인) -->
+    <section class="mode-panel" id="mode-weather" role="tabpanel" aria-labelledby="tab-weather">
+      <div class="weather-grid">
+        <article class="card card--cam" aria-labelledby="cam-title">
+          <h2 class="card-title" id="cam-title">내 표정</h2>
+          <div class="cam-frame">
+            <video id="cam-video" class="cam-video" playsinline muted hidden></video>
+            <canvas id="cam-overlay" class="cam-overlay" hidden></canvas>
+            <p class="cam-placeholder" id="cam-placeholder">카메라가 꺼져 있어요.<br>표정 인식은 다음 단계에서 연결됩니다.</p>
+          </div>
+          <div class="slot" id="emotion-bars">6감정 확률 자리</div>
+        </article>
+
+        <article class="card card--map" aria-labelledby="map-title">
+          <h2 class="card-title" id="map-title">마음 지도</h2>
+          <div class="va-map" id="va-map">
+            <svg viewBox="0 0 200 200" role="img" aria-label="쾌·불쾌(가로)와 각성·이완(세로) 2차원 정서 지도">
+              <circle cx="100" cy="100" r="90" class="va-circle"/>
+              <line x1="10" y1="100" x2="190" y2="100" class="va-axis"/>
+              <line x1="100" y1="10" x2="100" y2="190" class="va-axis"/>
+              <text x="150" y="58" class="va-quad">햇살</text>
+              <text x="150" y="150" class="va-quad">산들바람</text>
+              <text x="50" y="150" class="va-quad">비</text>
+              <text x="50" y="58" class="va-quad">폭풍</text>
+              <text x="196" y="96" class="va-label" text-anchor="end">쾌</text>
+              <text x="4" y="96" class="va-label" text-anchor="start">불쾌</text>
+              <text x="104" y="8" class="va-label">각성</text>
+              <text x="104" y="198" class="va-label">이완</text>
+            </svg>
+          </div>
+          <div class="weather-card" id="weather-card">
+            <span class="weather-name" id="weather-name">옅은 안개</span>
+            <span class="weather-desc">아직 마음을 읽기 전이에요.</span>
+          </div>
+        </article>
+
+        <article class="card card--chat" aria-labelledby="chat-title">
+          <h2 class="card-title" id="chat-title">공부 메이트 구름이</h2>
+          <div class="chat-log" id="chat-log" aria-live="polite">
+            <p class="chat-msg chat-msg--bot">안녕, 오늘 공부는 어떻게 시작해 볼까? (대화 기능은 준비 중이에요)</p>
+          </div>
+          <form class="chat-form" id="chat-form">
+            <label for="chat-input" class="sr-only">메시지</label>
+            <input type="text" id="chat-input" class="chat-input" placeholder="준비 중이에요" disabled>
+            <button type="submit" class="btn btn--primary btn--small" disabled>보내기</button>
+          </form>
+        </article>
+      </div>
+
+      <details class="dev-panel">
+        <summary>개발용: 날씨 배경 바꿔 보기</summary>
+        <div class="dev-buttons" id="dev-weather">
+          <button type="button" class="btn btn--ghost btn--small" data-weather="sunny">햇살</button>
+          <button type="button" class="btn btn--ghost btn--small" data-weather="breeze">산들바람</button>
+          <button type="button" class="btn btn--ghost btn--small" data-weather="rain">비</button>
+          <button type="button" class="btn btn--ghost btn--small" data-weather="storm">폭풍</button>
+          <button type="button" class="btn btn--ghost btn--small" data-weather="fog">안개</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- ② 집중 모드 -->
+    <section class="mode-panel" id="mode-focus" role="tabpanel" aria-labelledby="tab-focus" hidden>
+      <div class="card card--placeholder">
+        <h2 class="card-title">집중 모드</h2>
+        <p class="placeholder-text">준비 중</p>
+      </div>
+    </section>
+
+    <!-- ③ 마음 쉼터 -->
+    <section class="mode-panel" id="mode-tools" role="tabpanel" aria-labelledby="tab-tools" hidden>
+      <div class="card card--placeholder">
+        <h2 class="card-title">마음 쉼터</h2>
+        <p class="placeholder-text">준비 중</p>
+      </div>
+    </section>
+
+    <!-- ④ 마음 일지 -->
+    <section class="mode-panel" id="mode-timeline" role="tabpanel" aria-labelledby="tab-timeline" hidden>
+      <div class="card card--placeholder">
+        <h2 class="card-title">마음 일지</h2>
+        <p class="placeholder-text">준비 중</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- 첫 실행: 카메라 사용 동의 -->
+  <div class="consent" id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" hidden>
+    <div class="consent-box">
+      <h2 id="consent-title">카메라를 써도 될까요?</h2>
+      <p>마음 날씨는 표정으로 지금의 공부 컨디션을 읽어요. 시작하기 전에 꼭 알아 두세요.</p>
+      <ul class="consent-list">
+        <li><strong>얼굴 영상은 이 브라우저 안에서만 처리</strong>되고, 저장하거나 어디로도 보내지 않아요.</li>
+        <li>서버(Gemini)로는 <strong>감정 숫자와 내가 쓴 글만</strong> 가요.</li>
+        <li>카메라는 <strong>언제든 위쪽 버튼으로 끌 수 있어요.</strong></li>
+      </ul>
+      <p class="consent-note">카메라 없이 시작해도 대화는 할 수 있어요.</p>
+      <div class="consent-actions">
+        <button type="button" class="btn btn--primary" id="consent-agree">동의하고 시작</button>
+        <button type="button" class="btn btn--ghost" id="consent-skip">카메라 없이 시작</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

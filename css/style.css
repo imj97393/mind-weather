@@ -1,0 +1,321 @@
+/* 마음 날씨 — 밝고 부드러운 하늘 톤 */
+
+:root {
+  --ink: #2c3e55;
+  --ink-soft: #5d6f86;
+  --accent: #4a8fd6;
+  --accent-soft: #dcebfb;
+  --card-bg: rgba(255, 255, 255, 0.72);
+  --card-border: rgba(255, 255, 255, 0.9);
+  --shadow: 0 8px 28px rgba(60, 100, 150, 0.12);
+  --radius: 20px;
+  --font-body: "Noto Sans KR", system-ui, sans-serif;
+  --font-brand: "Gowun Dodum", "Noto Sans KR", sans-serif;
+
+  /* 하늘 그라데이션 (날씨 클래스가 덮어씀) */
+  --sky-top: #cfe0ee;
+  --sky-bottom: #eef3f7;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; }
+
+body {
+  min-height: 100vh;
+  font-family: var(--font-body);
+  color: var(--ink);
+  line-height: 1.55;
+  background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
+  background-attachment: fixed;
+  transition: background 1s ease;
+}
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+[hidden] { display: none !important; }
+
+/* ---------- 날씨별 하늘 ---------- */
+body.weather-sunny  { --sky-top: #8fcbf5; --sky-bottom: #fff4d6; }
+body.weather-breeze { --sky-top: #a9dcef; --sky-bottom: #e9f7ef; }
+body.weather-rain   { --sky-top: #9fb1c4; --sky-bottom: #dfe6ee; }
+body.weather-storm  { --sky-top: #7d8da3; --sky-bottom: #c9d0dc; }
+body.weather-fog    { --sky-top: #cfe0ee; --sky-bottom: #eef3f7; }
+
+.sky {
+  position: fixed; inset: 0; z-index: -1;
+  overflow: hidden; pointer-events: none;
+}
+.sky > div { position: absolute; opacity: 0; transition: opacity 1s ease; }
+
+/* 해 */
+.sky-sun {
+  top: -80px; right: 8%;
+  width: 260px; height: 260px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 236, 160, 0.95) 0%, rgba(255, 220, 130, 0.45) 45%, rgba(255, 220, 130, 0) 70%);
+}
+.weather-sunny .sky-sun { opacity: 1; animation: sun-glow 6s ease-in-out infinite; }
+@keyframes sun-glow { 50% { transform: scale(1.06); } }
+
+/* 구름 */
+.sky-cloud {
+  width: 220px; height: 70px; border-radius: 70px;
+  background: rgba(255, 255, 255, 0.85);
+  filter: blur(2px);
+}
+.sky-cloud::before, .sky-cloud::after {
+  content: ""; position: absolute; background: inherit; border-radius: 50%;
+}
+.sky-cloud::before { width: 100px; height: 100px; top: -50px; left: 30px; }
+.sky-cloud::after  { width: 80px;  height: 80px;  top: -35px; left: 110px; }
+.sky-cloud--1 { top: 14%; left: -260px; }
+.sky-cloud--2 { top: 42%; left: -260px; transform: scale(0.7); }
+.sky-cloud--3 { top: 70%; left: -260px; transform: scale(0.85); }
+
+.weather-sunny .sky-cloud--1 { opacity: 0.8; animation: drift 90s linear infinite; }
+.weather-breeze .sky-cloud { opacity: 0.9; }
+.weather-breeze .sky-cloud--1 { animation: drift 40s linear infinite; }
+.weather-breeze .sky-cloud--2 { animation: drift 55s linear infinite -20s; }
+.weather-breeze .sky-cloud--3 { animation: drift 48s linear infinite -35s; }
+.weather-rain .sky-cloud, .weather-storm .sky-cloud { opacity: 0.55; background: rgba(230, 235, 242, 0.9); }
+.weather-rain .sky-cloud--1, .weather-storm .sky-cloud--1 { left: 5%; }
+.weather-rain .sky-cloud--2, .weather-storm .sky-cloud--2 { left: 60%; top: 8%; }
+.weather-rain .sky-cloud--3, .weather-storm .sky-cloud--3 { left: 30%; top: 2%; }
+
+@keyframes drift { to { transform: translateX(calc(100vw + 520px)); } }
+
+/* 빗줄기 */
+.sky-rain {
+  inset: -200px 0 0 0;
+  background-image: repeating-linear-gradient(
+    100deg,
+    transparent 0 18px,
+    rgba(255, 255, 255, 0.55) 18px 19px,
+    transparent 19px 46px
+  );
+  background-size: 100% 200px;
+}
+.weather-rain .sky-rain  { opacity: 0.7; animation: rain-fall 0.9s linear infinite; }
+.weather-storm .sky-rain { opacity: 0.9; animation: rain-fall 0.45s linear infinite; }
+@keyframes rain-fall { to { transform: translateY(200px); } }
+
+/* 폭풍의 번쩍임 (부드럽게) */
+.sky-flash { inset: 0; background: #fff; }
+.weather-storm .sky-flash { animation: flash 7s ease-out infinite; }
+@keyframes flash {
+  0%, 88%, 100% { opacity: 0; }
+  89% { opacity: 0.35; }
+  91% { opacity: 0.05; }
+  92% { opacity: 0.25; }
+}
+
+/* 안개 */
+.sky-fog {
+  inset: -10%;
+  background:
+    radial-gradient(ellipse at 20% 60%, rgba(255, 255, 255, 0.8), transparent 60%),
+    radial-gradient(ellipse at 80% 40%, rgba(255, 255, 255, 0.7), transparent 60%);
+  filter: blur(20px);
+}
+.weather-fog .sky-fog { opacity: 1; animation: fog-move 20s ease-in-out infinite alternate; }
+@keyframes fog-move { to { transform: translateX(4%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sky > div { animation: none !important; }
+}
+
+/* ---------- 윤리 표시줄 ---------- */
+.ethics-bar {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 24px;
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.9);
+  font-size: 0.85rem;
+}
+.disclaimer { margin: 0; flex: 1; color: var(--ink-soft); }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 10px; border-radius: 999px;
+  font-weight: 500; white-space: nowrap;
+}
+.badge--device { background: #e3f5ea; color: #2f7a4d; }
+.badge-dot { width: 8px; height: 8px; border-radius: 50%; background: #3fae6a; }
+
+/* ---------- 헤더 ---------- */
+.app-header {
+  display: flex; justify-content: space-between; align-items: flex-end;
+  gap: 24px; flex-wrap: wrap;
+  max-width: 1280px; margin: 0 auto; padding: 24px 24px 12px;
+}
+.brand-name {
+  margin: 0; font-family: var(--font-brand); font-size: 2.2rem; font-weight: 400;
+  letter-spacing: 0.02em;
+}
+.brand-tagline { margin: 2px 0 0; color: var(--ink-soft); }
+
+.key-box {
+  padding: 12px 14px; border-radius: 14px;
+  background: var(--card-bg); border: 1px solid var(--card-border);
+  box-shadow: var(--shadow);
+  font-size: 0.85rem;
+}
+.key-label { display: block; font-weight: 500; margin-bottom: 6px; }
+.key-row { display: flex; gap: 6px; align-items: center; }
+.key-row--meta { justify-content: space-between; margin-top: 6px; gap: 12px; }
+.key-input {
+  width: 220px; padding: 6px 10px;
+  border: 1px solid #c9d8e8; border-radius: 10px;
+  font: inherit; background: #fff; color: var(--ink);
+}
+.key-status { color: var(--ink-soft); }
+.check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+
+/* ---------- 버튼 ---------- */
+.btn {
+  font: inherit; cursor: pointer;
+  padding: 10px 18px; border-radius: 12px; border: 1px solid transparent;
+  transition: background 0.2s, transform 0.1s;
+}
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn:focus-visible, .mode-tab:focus-visible { outline: 3px solid #9cc6f2; outline-offset: 2px; }
+.btn--small { padding: 6px 12px; font-size: 0.85rem; }
+.btn--primary { background: var(--accent); color: #fff; }
+.btn--primary:hover:not(:disabled) { background: #3b7fc4; }
+.btn--ghost { background: rgba(255, 255, 255, 0.7); border-color: #c9d8e8; color: var(--ink); }
+.btn--ghost:hover:not(:disabled) { background: #fff; }
+
+/* ---------- 모드 탭 ---------- */
+.mode-tabs {
+  display: flex; gap: 8px; flex-wrap: wrap;
+  max-width: 1280px; margin: 0 auto; padding: 8px 24px;
+}
+.mode-tab {
+  font: inherit; cursor: pointer;
+  padding: 10px 20px; border-radius: 999px;
+  border: 1px solid var(--card-border);
+  background: rgba(255, 255, 255, 0.5); color: var(--ink-soft);
+}
+.mode-tab[aria-selected="true"] {
+  background: #fff; color: var(--ink); font-weight: 700; box-shadow: var(--shadow);
+}
+
+/* ---------- 메인 ---------- */
+.app-main { max-width: 1280px; margin: 0 auto; padding: 12px 24px 40px; }
+
+.weather-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr 1fr;
+  gap: 20px;
+  align-items: stretch;
+}
+
+.card {
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 18px; border-radius: var(--radius);
+  background: var(--card-bg); border: 1px solid var(--card-border);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(6px);
+}
+.card-title { margin: 0; font-size: 1.05rem; font-weight: 700; }
+
+.slot {
+  display: grid; place-items: center; min-height: 90px;
+  border: 2px dashed #c9d8e8; border-radius: 14px;
+  color: var(--ink-soft); font-size: 0.85rem;
+}
+
+/* 웹캠 */
+.cam-frame {
+  position: relative; aspect-ratio: 4 / 3;
+  border-radius: 14px; overflow: hidden;
+  background: linear-gradient(135deg, #eef4fa, #dde9f5);
+  display: grid; place-items: center;
+}
+.cam-video, .cam-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.cam-placeholder { margin: 0; padding: 0 16px; text-align: center; color: var(--ink-soft); font-size: 0.9rem; }
+
+/* V-A 지도 */
+.va-map { width: 100%; max-width: 340px; margin: 0 auto; }
+.va-map svg { width: 100%; height: auto; display: block; }
+.va-circle { fill: rgba(255, 255, 255, 0.6); stroke: #b9cde2; stroke-width: 1.5; }
+.va-axis { stroke: #c9d8e8; stroke-width: 1; stroke-dasharray: 3 3; }
+.va-quad { font-size: 11px; fill: var(--ink-soft); text-anchor: middle; }
+.va-label { font-size: 9px; fill: #8b9bb0; }
+
+.weather-card {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.7);
+  text-align: center;
+}
+.weather-name { font-family: var(--font-brand); font-size: 1.4rem; }
+.weather-desc { color: var(--ink-soft); font-size: 0.85rem; }
+
+/* 챗봇 */
+.chat-log {
+  flex: 1; min-height: 240px; max-height: 420px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 4px;
+}
+.chat-msg {
+  margin: 0; max-width: 85%; padding: 10px 14px;
+  border-radius: 16px; font-size: 0.92rem;
+}
+.chat-msg--bot { align-self: flex-start; background: #fff; border-bottom-left-radius: 4px; }
+.chat-msg--user { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: 4px; }
+.chat-form { display: flex; gap: 6px; }
+.chat-input {
+  flex: 1; min-width: 0; padding: 8px 12px;
+  border: 1px solid #c9d8e8; border-radius: 12px; font: inherit; background: #fff;
+}
+
+/* 준비 중 모드 */
+.card--placeholder { min-height: 320px; align-items: center; justify-content: center; text-align: center; }
+.card--placeholder .card-title { font-family: var(--font-brand); font-size: 1.6rem; font-weight: 400; }
+.placeholder-text { margin: 0; color: var(--ink-soft); }
+
+/* 개발용 패널 */
+.dev-panel {
+  margin-top: 20px; padding: 10px 14px; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.45); font-size: 0.85rem; color: var(--ink-soft);
+}
+.dev-panel summary { cursor: pointer; }
+.dev-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+/* ---------- 동의 화면 ---------- */
+.consent {
+  position: fixed; inset: 0; z-index: 100;
+  display: grid; place-items: center; padding: 20px;
+  background: rgba(200, 220, 238, 0.6);
+  backdrop-filter: blur(6px);
+}
+.consent-box {
+  max-width: 480px; width: 100%;
+  padding: 28px; border-radius: 24px;
+  background: #fff; box-shadow: 0 20px 60px rgba(60, 100, 150, 0.25);
+}
+.consent-box h2 { margin: 0 0 8px; font-family: var(--font-brand); font-weight: 400; font-size: 1.5rem; }
+.consent-list { padding-left: 20px; margin: 12px 0; }
+.consent-list li { margin-bottom: 6px; }
+.consent-note { color: var(--ink-soft); font-size: 0.88rem; }
+.consent-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+
+/* ---------- 휴대폰·좁은 화면 ---------- */
+@media (max-width: 960px) {
+  .weather-grid { grid-template-columns: 1fr; }
+  .chat-log { max-height: 320px; }
+}
+@media (max-width: 600px) {
+  .ethics-bar { padding: 8px 14px; }
+  .app-header, .mode-tabs, .app-main { padding-left: 14px; padding-right: 14px; }
+  .brand-name { font-size: 1.8rem; }
+  .key-box { width: 100%; }
+  .key-input { flex: 1; width: auto; min-width: 0; }
+  .mode-tab { flex: 1 1 40%; padding: 8px 10px; text-align: center; }
+}
