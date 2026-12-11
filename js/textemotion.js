@@ -21,7 +21,22 @@ const FACE_MIN_SAMPLES = 5;                              // 3초 안에 표정 �
 const TEXT_MIN_ABS_V = 0.2;                              // 말의 |V|가 이보다 작으면(중립·놀람) 부호를 정할 수 없어 판정하지 않음 [AI 추가]
 const SURPRISE_DIRECTION_V = 0.2;                        // 놀람 모호일 때 말 V가 이만큼 넘으면 그 방향으로 본다
 const GEMINI_TEXT_TIMEOUT_MS = 8000;                     // Gemini 텍스트 감정 대기 시간(재시도 없음)
+
+/* ---- 불일치 유형 (사용자 설계: 공식은 그대로, 불일치일 때만 표정 쪽 모양으로 나눔) ----
+   masking : 표정 V ≥ +TYPE_V 이고 말이 불쾌 (웃는데 힘든 말 — "웃고 있어도"를 쓸 수 있는 유일한 유형)
+   calm    : |표정 V| < TYPE_V 이고 말이 불쾌 (잔잔한 표정인데 힘든 말)
+   reverse : 표정 V ≤ −TYPE_V 이고 말이 쾌 (무거운 표정인데 괜찮다는 말)
+   weak    : 그 밖의 불일치 (예: 잔잔한 표정 + 쾌한 말)
+   일치하거나 판정하지 않았으면 null */
+export const INCONGRUENCE_TYPE_V = 0.3;
 /* ================================================================================ */
+
+export function incongruenceType(faceV, textV) {
+  if (faceV >= INCONGRUENCE_TYPE_V && textV < 0) return 'masking';
+  if (Math.abs(faceV) < INCONGRUENCE_TYPE_V && textV < 0) return 'calm';
+  if (faceV <= -INCONGRUENCE_TYPE_V && textV > 0) return 'reverse';
+  return 'weak';
+}
 
 const sign = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -180,6 +195,7 @@ export function judgeIncongruence(face, text) {
   const textV = text?.valence ?? null;
   const out = {
     isIncongruent: false,
+    incongruenceType: null,
     incongruenceGap: null,
     faceVAtSend: face.faceV,
     faceAAtSend: face.faceA,
@@ -212,10 +228,11 @@ export function judgeIncongruence(face, text) {
   const gap = out.incongruenceGap >= INCONGRUENCE_GAP;
   out.conditions = { conf, sign: signDiff, gap };
   out.isIncongruent = conf && signDiff && gap;
+  if (out.isIncongruent) out.incongruenceType = incongruenceType(face.faceV, textV);
 
   const mark = (ok) => (ok ? '✓' : '✗');
   out.reason = `확신도 ${face.confidence.toFixed(2)}≥${INCONGRUENCE_MIN_CONFIDENCE} ${mark(conf)} · 부호 다름 ${mark(signDiff)} · 차이 ${out.incongruenceGap.toFixed(2)}≥${INCONGRUENCE_GAP} ${mark(gap)}`
-    + (out.isIncongruent ? ' → 불일치' : ' → 불일치 아님');
+    + (out.isIncongruent ? ` → 불일치(${out.incongruenceType})` : ' → 불일치 아님');
   return out;
 }
 
@@ -231,6 +248,7 @@ function writeText(result, note) {
 function writeJudgement(j) {
   const em = state.emotion;
   em.isIncongruent = j.isIncongruent;
+  em.incongruenceType = j.incongruenceType;
   em.incongruenceGap = j.incongruenceGap;
   em.faceVAtSend = j.faceVAtSend;
   em.faceAAtSend = j.faceAAtSend;

@@ -20,7 +20,7 @@ export const PERSONAS = {
   deep: {
     name: '깊은 공감형',
     weather: null,
-    tone: '천천히, 부드럽게 말한다. 먼저 사용자의 말을 그대로 받아 안아 준 뒤, 표정과 다른 점은 "~해 보이기도 해요"처럼 단정 없이 살짝만 언급하고, 둘 다 진짜일 수 있다고 인정한다. 마지막에 어떤 마음이 더 큰지 묻는다. 예: "말씀은 기쁘다고 하시는데 표정은 조금 지쳐 보이기도 해요. 둘 다 진짜일 수 있어요. 어떤 마음이 더 큰지 궁금해요."',
+    tone: '천천히, 부드럽게 말한다. 먼저 사용자의 말을 그대로 받아 안아 준 뒤, 표정과 다른 점은 "~해 보이기도 해요"처럼 단정 없이 살짝만 언급하고, 둘 다 진짜일 수 있다고 인정한다. 마지막에 어떤 마음이 더 큰지 묻는다. 표정 묘사는 아래 [불일치 유형]이 허용하는 표현만 쓴다.',
     avoid: '"표정이랑 말이 다르네요", "거짓말", "솔직하게 말해 보세요", "사실은 ~하시죠?"처럼 다름을 지적·추궁하는 말, 억지로 "괜찮아요"라고 하기, 진단',
   },
   coach: {
@@ -153,6 +153,26 @@ export function startTrendTracker() {
 /* ---------- 프롬프트에 넣을 변수 묶음 (패널 표시와 프롬프트가 같은 값을 쓰게 한 번에 만든다) ---------- */
 const TEXT_SOURCE_NAMES = { dict: '사전', gemini: 'Gemini' };
 
+/* ---------- 불일치 유형별 이름과 지침 (사용자 설계: 실제 표정과 모순되는 표현 금지) ---------- */
+export const INCONGRUENCE_TYPES = {
+  masking: {
+    name: '밝은 표정 + 힘든 말',
+    guide: 'masking: 표정은 밝은데(웃음) 말은 힘들다. "웃고 있어도 속은 다를 수 있어요"처럼 웃음을 언급해도 된다. 예: "말씀에는 무거운 마음이 담겨 있는데 표정은 조금 밝아 보이기도 해요. 둘 다 진짜일 수 있어요."',
+  },
+  calm: {
+    name: '잔잔한 표정 + 힘든 말',
+    guide: 'calm: 표정은 잔잔한(무표정에 가까운) 데 말은 힘들다. "표정에는 잘 안 드러나도 안에서는 무거울 수 있어요"처럼 말한다. 웃음·밝음·미소는 절대 언급하지 않는다.',
+  },
+  reverse: {
+    name: '무거운 표정 + 괜찮다는 말',
+    guide: 'reverse: 표정은 무거운데 말은 괜찮다고 한다. "괜찮다고 하셨지만 표정은 조금 지쳐 보이기도 해요"처럼 말하고, 억지로 괜찮다고 맞장구치지 않는다. 웃음·밝음은 언급하지 않는다.',
+  },
+  weak: {
+    name: '약한 불일치',
+    guide: 'weak: 차이가 뚜렷한 모양은 아니다. 표정을 구체적으로 묘사하지 말고 "말씀과 표정에서 조금 다른 마음이 느껴지기도 해요" 정도로만 말한다.',
+  },
+};
+
 const fmtSigned = (x) => {
   if (x === null || x === undefined || !Number.isFinite(x)) return UNKNOWN;
   const r = Math.round(x * 100) / 100; // −0.00이 나오지 않게 반올림 후 부호를 정한다
@@ -190,6 +210,9 @@ export function collectSignals(em = state.emotion, convo = analyzeConversation()
     textNote: state.text?.note ?? '',
     isIncongruent: em.isIncongruent ? 'true' : 'false',
     incongruent: !!em.isIncongruent,
+    incongruenceType: em.incongruenceType ?? '없음',
+    incongruenceTypeKey: em.incongruenceType,
+    incongruenceTypeName: INCONGRUENCE_TYPES[em.incongruenceType]?.name ?? '없음',
     incongruenceGap: em.incongruenceGap === null || em.incongruenceGap === undefined ? UNKNOWN : em.incongruenceGap.toFixed(2),
     faceVAtSend: fmtSigned(em.faceVAtSend),
     textV: fmtSigned(em.textV),
@@ -221,13 +244,13 @@ export function buildSystemPrompt(s = collectSignals()) {
     `- 놀람의 쾌/불쾌 방향 모호(ambiguousValence): ${s.ambiguousValence ? '예' : '아니오'}`,
     `- 공부 상태: ${s.focusState}, 집중도 ${s.focusScore}, 혼란 신호 ${s.confusion}, 포기 위험 ${s.riskScore}, 현재 모드: ${s.mode}`,
     `- 텍스트 감정 textEmotion: ${s.textEmotion}, textValence: ${s.textValence}, occType(OCC 평가): ${s.occType} (출처: ${s.textSource}), 글 키워드 간이 분류: ${s.textCategory}`,
-    `- 표정-텍스트 불일치 isIncongruent: ${s.isIncongruent}, incongruenceGap: ${s.incongruenceGap} (전송 직전 3초 표정 V ${s.faceVAtSend} vs 말 V ${s.textV}; 판정: ${s.incongruenceReason})`,
+    `- 표정-텍스트 불일치 isIncongruent: ${s.isIncongruent}, incongruenceType: ${s.incongruenceType}, incongruenceGap: ${s.incongruenceGap} (전송 직전 3초 표정 V ${s.faceVAtSend} vs 말 V ${s.textV}; 판정: ${s.incongruenceReason})`,
     `- 최근 30초 쾌(V) 변화: ${s.trend}`,
     `[대화 단계] conversationStage: ${s.conversationStage} (사용자 ${s.userTurns}번째 말)`,
     `- ${STAGE_GUIDE[s.stageKey]}`,
     '[응답 우선순위]',
     '1. 사용자가 방금 쓴 말의 내용과 감정에 먼저 반응한다(공감하거나 되묻기).',
-    '2. 표정 신호는 보조 정보로만 쓴다. 사용자의 말과 표정이 달라 보여도 사용자의 말을 우선한다. 다르다고 단정하지 말고 부드럽게 언급한다(예: "말씀은 슬프다고 하셨는데 표정은 차분해 보이기도 해요. 어떤 마음인지 더 말해 줄래요?").',
+    '2. 표정 신호는 보조 정보로만 쓴다. 사용자의 말과 표정이 달라 보여도 사용자의 말을 우선한다. 다르다고 단정하지 말고 부드럽게 언급한다(예: "말씀과 표정에서 조금 다른 마음이 느껴지기도 해요. 어떤 마음인지 더 말해 줄래요?"). 표정을 묘사할 때는 실제 표정과 맞는 말만 쓴다.',
     `3. 공부·휴식 제안은 마지막 순서이고, 대화 단계가 "정리·제안"일 때만 한 가지 한다. 지금은 ${s.suggestionAllowed ? '제안해도 된다(한 가지만).' : '제안하지 않는다.'}`,
     `[페르소나 — 말투와 속도만] ${p.name}: ${p.tone}`,
     `- 쓰지 말 것: ${p.avoid}`,
@@ -239,6 +262,8 @@ export function buildSystemPrompt(s = collectSignals()) {
       '- 사용자의 말을 우선하되, 표정과 다름을 단정 없이 부드럽게 언급하고("~해 보이기도 해요"), 어떤 마음이 큰지 묻는다.',
       '- 다름을 지적하거나 캐묻지 않는다. 둘 다 진짜일 수 있다고 먼저 인정한다.',
       '- 억지로 괜찮다고 하지 않는다("괜찮아질 거예요", "다 잘될 거예요" 금지). 진단 금지.',
+      `[불일치 유형] ${INCONGRUENCE_TYPES[s.incongruenceTypeKey]?.guide ?? INCONGRUENCE_TYPES.weak.guide}`,
+      '- 표정에 대한 표현은 incongruenceType이 허용하는 것만 쓸 것(예: calm에서 "웃고 있다"고 말하지 말 것, reverse에서 "밝아 보인다"고 말하지 말 것). 실제 표정과 모순되는 표현은 쓰지 않는다.',
     );
   }
   if (s.ambiguousValence && s.surpriseDirection) {

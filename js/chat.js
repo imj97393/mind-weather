@@ -100,17 +100,31 @@ const AMBIGUOUS_RESOLVED = {
 };
 
 // 깊은 공감형 (표정-텍스트 불일치): 다름을 지적하지 않고 먼저 안아 준 뒤, 어떤 마음이 더 큰지 묻는다.
-// sayNeg = 말은 부정인데 표정은 밝음 / sayPos = 말은 괜찮다는데 표정은 어두움
-const OFFLINE_INCONGRUENT = {
-  sayNeg: [
+// 유형별로 실제 표정에 맞는 표현만 쓴다(사용자 설계). "웃고 있어도"·"밝아 보여도"는 masking에서만 쓴다.
+export const OFFLINE_INCONGRUENT = {
+  // masking: 표정은 밝음(V ≥ +0.3) + 말은 불쾌
+  masking: [
     '말씀에는 무거운 마음이 담겨 있는데 표정은 조금 밝아 보이기도 해요. 둘 다 진짜일 수 있어요. 지금은 어떤 마음이 더 큰지 궁금해요.',
-    '그런 마음이 드셨군요. 얼굴은 웃고 있어도 속은 다를 수 있죠. 지금 마음속에서 제일 큰 건 어떤 느낌이에요?',
-    '힘든 마음을 꺼내 주셔서 고마워요. 겉으로는 괜찮아 보여도 안쪽은 지쳐 있을 수 있어요. 어느 쪽 마음이 더 크게 느껴져요?',
+    '그런 마음이 드셨군요. 웃고 있어도 속은 다를 수 있죠. 지금 마음속에서 제일 큰 건 어떤 느낌이에요?',
+    '힘든 마음을 꺼내 주셔서 고마워요. 웃고 있어도 안쪽은 지쳐 있을 수 있어요. 어느 쪽 마음이 더 크게 느껴져요?',
   ],
-  sayPos: [
-    '말씀은 괜찮다고 하시는데 표정은 조금 지쳐 보이기도 해요. 둘 다 진짜일 수 있어요. 어떤 마음이 더 큰지 궁금해요.',
-    '괜찮다고 말해 주셨네요. 그래도 억지로 괜찮지 않아도 돼요. 지금 마음을 한 단어로 하면 뭐예요?',
-    '좋은 마음도 있으시군요. 한편으로는 표정에 다른 마음이 살짝 비치는 것 같기도 해요. 요즘 어떤 마음이 더 자주 들어요?',
+  // calm: 표정은 잔잔함(|V| < 0.3) + 말은 불쾌 — 웃음·밝음을 말하지 않는다
+  calm: [
+    '그런 마음이셨군요. 표정에는 잘 안 드러나도 안에서는 많이 무거울 수 있어요. 지금 어떤 마음이 제일 크게 느껴져요?',
+    '말해 주셔서 고마워요. 겉으로는 잔잔해 보여도 속은 힘들 수 있죠. 그 마음을 조금 더 들려줄래요?',
+    '표정에는 잘 안 드러나도 마음은 지쳐 있을 수 있어요. 둘 다 진짜일 수 있어요. 지금은 어떤 마음이 더 큰지 궁금해요.',
+  ],
+  // reverse: 표정은 무거움(V ≤ −0.3) + 말은 쾌
+  reverse: [
+    '괜찮다고 하셨지만 표정은 조금 지쳐 보이기도 해요. 둘 다 진짜일 수 있어요. 어떤 마음이 더 큰지 궁금해요.',
+    '괜찮다고 말해 주셨네요. 그래도 표정은 조금 무거워 보여서, 억지로 괜찮지 않아도 된다고 말하고 싶어요. 지금 마음을 한 단어로 하면 뭐예요?',
+    '좋은 마음도 있으시군요. 한편으로는 표정에 무거운 마음이 살짝 비치는 것 같기도 해요. 요즘 어떤 마음이 더 자주 들어요?',
+  ],
+  // weak: 그 밖의 불일치 — 표정을 구체적으로 묘사하지 않는다
+  weak: [
+    '말씀과 표정에서 조금 다른 마음이 느껴지기도 해요. 둘 다 진짜일 수 있어요. 지금은 어떤 마음이 더 큰지 궁금해요.',
+    '이야기 들려주셔서 고마워요. 마음이 한 가지로만 정리되지 않을 때도 있죠. 지금 가장 크게 느껴지는 건 뭐예요?',
+    '여러 마음이 같이 있을 수도 있겠어요. 천천히 말해 주셔도 괜찮아요. 어떤 마음부터 들려줄래요?',
   ],
 };
 
@@ -123,9 +137,9 @@ function pick(name, list) { // 같은 목록은 돌려 가며 쓴다
 
 function offlineReply(signals) {
   const cat = signals.textCategoryKey;
-  if (signals.incongruent) { // 불일치면 날씨 페르소나보다 깊은 공감형이 먼저
-    const dir = signals.textVNum < 0 ? 'sayNeg' : 'sayPos';
-    return pick(`inc-${dir}`, OFFLINE_INCONGRUENT[dir]);
+  if (signals.incongruent) { // 불일치면 날씨 페르소나보다 깊은 공감형이 먼저, 문장은 유형별
+    const type = OFFLINE_INCONGRUENT[signals.incongruenceTypeKey] ? signals.incongruenceTypeKey : 'weak';
+    return pick(`inc-${type}`, OFFLINE_INCONGRUENT[type]);
   }
   if (signals.ambiguousValence && signals.surpriseDirection) return AMBIGUOUS_RESOLVED[signals.surpriseDirection];
   if (signals.ambiguousValence && (cat === 'other' || cat === 'greeting')) return AMBIGUOUS_REPLY; // 글에 단서가 없을 때만 표정으로 되묻기

@@ -21,6 +21,7 @@ export const state = {
     occType: null,             // '사건의 결과: 슬픔' 등 (textlex.js OCC_TYPES)
     // 표정-텍스트 불일치 (textemotion.js가 메시지를 보낼 때 판정, 다음 메시지까지 유지)
     isIncongruent: false,
+    incongruenceType: null,    // masking | calm | reverse | weak (불일치일 때만), 일치면 null
     incongruenceGap: null,     // |faceV − textV|
     faceVAtSend: null,         // 전송 직전 3초 동안의 표정 V(EMA 값) 평균. 표정 정보가 없으면 null
     faceAAtSend: null,         // 같은 3초의 표정 A 평균 (마음 지도에 점선을 그릴 때만 씀)

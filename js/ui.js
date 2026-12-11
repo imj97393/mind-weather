@@ -599,11 +599,17 @@ function renderTextMarker() {
   });
 }
 
-// 불일치 알림 한 줄 (불일치일 때만, 다음 메시지를 보낼 때까지)
+// 불일치 알림 한 줄 (불일치일 때만, 다음 메시지를 보낼 때까지). 문구는 유형별, 숫자는 뒤에 그대로
+const INCONGRUENCE_ALERTS = {
+  masking: '표정은 밝은데 말은 힘들어 보여요',
+  calm: '표정은 잔잔한데 말은 힘들어요',
+  reverse: '표정은 무거운데 말은 괜찮다고 해요',
+  weak: '말과 표정이 조금 달라요',
+};
 function renderIncongruenceAlert() {
   const em = state.emotion;
   const text = em.isIncongruent && em.faceVAtSend !== null && em.textV !== null
-    ? `표정은 ${signed(em.faceVAtSend)}, 말은 ${signed(em.textV)} — 말과 표정이 달라요`
+    ? `${INCONGRUENCE_ALERTS[em.incongruenceType] ?? INCONGRUENCE_ALERTS.weak} — 표정 ${signed(em.faceVAtSend)}, 말 ${signed(em.textV)}`
     : '';
   put('incongAlert', text, (t) => {
     $('incong-text').textContent = t;
@@ -768,6 +774,7 @@ function renderSignals() {
     ['말 V', s.textV],
     ['차이 |faceV−textV|', s.incongruenceGap],
     ['불일치', s.incongruent ? '예 (깊은 공감형)' : '아니오'],
+    ['불일치 유형', s.incongruent ? `${s.incongruenceType} (${s.incongruenceTypeName})` : '없음'],
     ['판정 이유', s.incongruenceReason],
   ];
   const list = $('signals-list');
