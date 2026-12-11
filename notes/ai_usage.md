@@ -1,0 +1,2 @@
+- 2026-12-11 | 한 일: AI(Claude Code)가 CLAUDE.md·PLAN.md와 수업 자료 3개를 읽고 `notes/course_summary.md`에 요약·반영 제안을 작성, `course_materials/`를 `.gitignore`에 추가 (코드 작성 없음) | 사용자가 결정한 것: 요약 범위(FACS AU 표, 예시 웹 분석, 인용할 개념), 수업 자료는 저장소에 공개하지 않기
+- 2026-12-11 | 한 일: PLAN.md 3.1 슬픔 항목에 AU4(조건부) 추가, 혐오 대신 평온을 넣은 이유 명시, `notes/course_summary.md`를 `.gitignore`에 추가, "1단계: 수업 자료 요약" 커밋 | 사용자가 결정한 것: AU4는 AU1이나 AU15가 함께 있을 때만 반영, 혐오 대신 평온을 쓰는 이유, 요약 파일만 비공개하고 나머지 notes는 공개, push는 하지 않기
