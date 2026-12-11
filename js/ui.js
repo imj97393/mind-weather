@@ -3,7 +3,7 @@
 import { state } from './state.js';
 import {
   WEATHER_NAMES, EMOTIONS, EMOTION_NAMES, LOW_CONFIDENCE,
-  analyzeScores, setEmotion, clearEmotion, getSensitivity, setSensitivity,
+  analyzeScores, setEmotion, clearEmotion, getSensitivity, setSensitivity, toDisplayProb,
 } from './emotion.js';
 import { loadApiKey, isKeyRemembered, saveApiKey, clearApiKey } from './chat.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
@@ -302,7 +302,7 @@ function renderEmotion() {
   const has = em.source !== null && em.currentEmotion !== null;
 
   for (const e of EMOTIONS) {
-    const pct = has ? Math.round(em.probs[e] * 100) : 0;
+    const pct = has ? Math.round(toDisplayProb(em.probs[e]) * 100) : 0; // 표시만 1~97%로 압축
     put(`bar-${e}`, pct, (n) => {
       bars[e].fill.style.transform = `scaleX(${n / 100})`;
       bars[e].value.textContent = `${n}%`;

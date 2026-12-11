@@ -17,8 +17,9 @@ import { state } from './state.js';
 // - 값을 올리면 그 감정이 더 쉽게, 더 크게 잡힌다(너무 올리면 무표정에서도 튄다).
 // - 슬픔은 입꼬리 내림·눈썹 안쪽 올림 값이 특히 작게 나와 가장 크게 잡았다.
 // - 계산 결과는 1을 넘지 않게 자른다. 평온에는 곱하지 않는다.
+// - 기쁨은 실제 얼굴 시험에서 금방 100%에 붙어(포화) 2.5 → 1.5(약 60%)로 낮추고, 아래 JOY_CEILING 곡선을 함께 쓴다.
 export const GAIN = {
-  joy: 2.5,
+  joy: 1.5,
   sad: 3.5,
   angry: 3.0,
   surprise: 2.5,
@@ -29,6 +30,25 @@ export const GAIN = {
 // 무표정이면 평온이 이 값 근처로 높고, 어떤 표정이든 생기면 그만큼 바로 떨어진다.
 // 다른 감정 점수가 이 값의 절반을 넘으면 그 감정이 평온을 이긴다. 올리면 평온이 더 오래 버틴다.
 const NEUTRAL_BASE = 0.6;
+
+// 기쁨 포화 곡선: 기쁨 = JOY_CEILING × (1 − e^(−GAIN×민감도×AU평균 / JOY_CEILING))
+// 작은 웃음에서는 거의 직선(기울기 = GAIN)으로 오르고, 클수록 완만해져 JOY_CEILING에 천천히 다가간다.
+// 0.55일 때 기준선 뺀 AU 평균(뺨 올림·입꼬리 올림) 0.25 → 확률 약 31%, 0.5 → 91%, 0.6 → 95%, 0.95 → 98%.
+// 올리면 활짝 웃음이 더 빨리 100%에 가까워지고, 내리면 기쁨이 덜 극적으로 된다.
+const JOY_CEILING = 0.55;
+
+// 화남은 AU4(눈썹 내림)가 필수다. 실제 얼굴 시험에서 입만 다물어도(AU23/24) 화남이 올라 오탐이 났다.
+// - AU4(기준선 뺀 값)가 ANGRY_AU4_MIN 이상: 화남 = AU4와 AU23/24의 평균(입술 다묾은 보조)
+// - ANGRY_AU4_MIN − ANGRY_AU4_SOFT 미만: 화남 점수 × ANGRY_NO_AU4_FACTOR, 입술 다묾은 더하지 않음
+// - 그 사이(0.10~0.15): 깜빡이지 않게 두 경우를 이어 준다
+const ANGRY_AU4_MIN = 0.15;
+const ANGRY_AU4_SOFT = 0.05;
+const ANGRY_NO_AU4_FACTOR = 0.2;
+
+// 화면에 보여 줄 확률의 범위. 0%/100%에 딱 붙어 보이지 않게 [1%, 97%]로 선형 압축한다.
+// 내부 계산(state.emotion.probs, 확신도)은 그대로이고, 표시할 때만 쓴다.
+const DISPLAY_MIN = 0.01;
+const DISPLAY_MAX = 0.97;
 
 // softmax 온도. 작을수록 1등 감정에 확률이 몰려 막대가 뚜렷하게 갈린다(0.15 → 0.08).
 const SOFTMAX_TEMPERATURE = 0.08;
@@ -166,14 +186,23 @@ export function scoreEmotions(au) {
   // 갑자기 튀지 않도록 0~1 사이로 서서히 열리는 문(gate)으로 만든다.
   const sadGate = clamp01(Math.max(au.AU1, au.AU15) / SAD_AU4_GATE);
 
+  // 화남의 AU4 필수 조건 [설계]: 0(AU4 없음) ~ 1(AU4가 문턱 이상)
+  const angryGate = clamp01((au.AU4 - (ANGRY_AU4_MIN - ANGRY_AU4_SOFT)) / ANGRY_AU4_SOFT);
+  const angryFactor = ANGRY_NO_AU4_FACTOR + (1 - ANGRY_NO_AU4_FACTOR) * angryGate;
+
   const scores = {
     joy: mean(au.AU6, au.AU12),                              // [수업] p.7·8
     sad: mean(au.AU1, au.AU4 * sadGate, au.AU15),             // [수업] p.8 (AU4 조건부는 [설계])
-    angry: mean(au.AU4, au.AU23_24),                         // AU4 [수업] p.7, AU23/24 [외부]
+    angry: mean(au.AU4, au.AU23_24 * angryGate) * angryFactor, // AU4 [수업] p.7, AU23/24 [외부] (AU4 있을 때만 보조)
     surprise: mean(au.AU1, au.AU2, au.AU5, au.AU26),         // AU1 [수업] p.7, AU2·5·26 [외부]
     fear: mean(au.AU1, au.AU2, au.AU4, au.AU5, au.AU20),     // 전부 [외부]: 수업 자료에 두려움 AU 설명 없음
   };
-  for (const k in scores) scores[k] = clamp01(scores[k] * GAIN[k] * sensitivity);
+  for (const k in scores) {
+    const g = GAIN[k] * sensitivity;
+    scores[k] = k === 'joy'
+      ? JOY_CEILING * (1 - Math.exp((-g * scores[k]) / JOY_CEILING)) // 기쁨: 완만한 포화 곡선
+      : clamp01(scores[k] * g);
+  }
 
   // 평온: 다른 감정과 같은 방식(AU 평균)으로 경쟁하지 않고, 다른 감정 중 가장 큰 점수가 작을수록 높다 [설계]
   scores.neutral = Math.max(0, NEUTRAL_BASE - Math.max(...Object.values(scores)));
@@ -204,6 +233,11 @@ export function analyzeScores(scores) {
   const probs = softmax(scores);
   const currentEmotion = EMOTIONS.reduce((best, e) => (probs[e] > probs[best] ? e : best), EMOTIONS[0]);
   return { currentEmotion, probs, confidence: confidenceFromProbs(probs), scores };
+}
+
+// 화면 표시용 확률: [0, 1] → [DISPLAY_MIN, DISPLAY_MAX]. 순서와 차이는 그대로 두고 양 끝만 띄운다.
+export function toDisplayProb(p) {
+  return DISPLAY_MIN + (DISPLAY_MAX - DISPLAY_MIN) * clamp01(p);
 }
 
 /* ---------- 5. state.emotion에 쓰기 (표정 감정을 쓰는 곳은 여기 하나뿐) ---------- */
