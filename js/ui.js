@@ -18,6 +18,8 @@ const WEATHER_MOODS = {
   storm: { emoji: '⛈️', mood: '마음이 거세게 출렁이는 날' },
   fog: { emoji: '🌫️', mood: '아직 마음이 흐릿한 날' },
 };
+// 놀람의 쾌/불쾌 방향을 알 수 없어 안개일 때 날씨 카드 문구
+const AMBIGUOUS_SURPRISE_MOOD = '놀랐어요. 좋은 놀람인지 알려 주세요';
 
 const RENDER_INTERVAL_MS = 100; // 표정 카드는 초당 10회만 다시 그린다(프레임마다 DOM을 고치지 않음)
 
@@ -84,14 +86,18 @@ function applyWeatherView(weather) {
   WEATHERS.forEach((w) => document.body.classList.toggle(`weather-${w}`, w === weather));
   $('weather-name').textContent = WEATHER_NAMES[weather];
   $('weather-emoji').textContent = WEATHER_MOODS[weather].emoji;
-  $('weather-desc').textContent = WEATHER_MOODS[weather].mood;
   scheduleLightning();
 }
 
 function renderWeather() {
   const em = state.emotion;
   const auto = state.app.weatherAuto;
-  put('weatherView', auto ? em.weather : state.app.manualWeather, applyWeatherView);
+  const view = auto ? em.weather : state.app.manualWeather;
+  put('weatherView', view, applyWeatherView);
+  // 문구는 같은 안개 안에서도 이유에 따라 달라지므로 따로 그린다.
+  const surprised = auto && view === 'fog' && em.weatherCause === 'ambiguousSurprise';
+  put('weatherDesc', surprised ? AMBIGUOUS_SURPRISE_MOOD : WEATHER_MOODS[view].mood,
+    (t) => { $('weather-desc').textContent = t; });
   put('weatherReason', auto ? weatherReason(em) : `수동 고정 (개발용) → ${WEATHER_NAMES[state.app.manualWeather]}`,
     (t) => { $('weather-reason').textContent = t; });
 }
@@ -105,6 +111,7 @@ function weatherReason(em) {
   let text;
   switch (em.weatherCause) {
     case 'quadrant': text = `${va} → ${name}`; break;
+    case 'ambiguousSurprise': text = `놀람 · ${va} · 좋고 싫음이 아직 모호함 → ${name}`; break;
     case 'center': text = `${va} · 중심 근처 → ${name}`; break;
     case 'lowConfidence': text = `확신도 ${Math.round(em.confidence * 100)}% · 감정이 애매함 → ${name}`; break;
     case 'noFace': text = `얼굴이 보이지 않음 → ${name}`; break;

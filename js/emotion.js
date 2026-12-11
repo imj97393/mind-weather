@@ -57,10 +57,11 @@ const SOFTMAX_TEMPERATURE = 0.08;
 export const LOW_CONFIDENCE = 0.5;
 
 /* ---- V-A 좌표와 날씨 (PLAN 3.2) ---- */
-// 감정별 Russell 원형 모델 기준 좌표 {v: 쾌(valence), a: 각성(arousal)} — PLAN 3.2 값 그대로 [설계: 사용자]
+// 감정별 Russell 원형 모델 기준 좌표 {v: 쾌(valence), a: 각성(arousal)} — PLAN 3.2 값, 놀람의 v만 보정 [설계: 사용자]
 export const VA_COORDS = {
   joy: { v: 0.8, a: 0.5 },       // 기쁨
-  surprise: { v: 0.2, a: 0.8 },  // 놀람
+  // 놀람: 러셀 모델에서 놀람은 각성은 높지만 쾌/불쾌 방향이 모호하다(좋은 놀람도, 나쁜 놀람도 있음). 그래서 v = 0 (이전 0.2)
+  surprise: { v: 0.0, a: 0.8 },  // 놀람
   fear: { v: -0.6, a: 0.7 },     // 두려움
   angry: { v: -0.7, a: 0.6 },    // 화남
   sad: { v: -0.7, a: -0.4 },     // 슬픔
@@ -79,6 +80,9 @@ const FOG_RADIUS = 0.15;
 
 // 확신도가 이보다 낮으면 안개 (표정 카드의 "아직 확실하지 않아요"와 같은 기준).
 const FOG_CONFIDENCE = LOW_CONFIDENCE;
+
+// 놀람이 1등이고 |V|가 이보다 작으면 좋은 놀람인지 알 수 없다고 보고 햇살/폭풍 대신 안개.
+const SURPRISE_AMBIGUOUS_V = 0.15;
 
 // 히스테리시스: 새 날씨 판정이 이 시간 동안 계속 같아야 실제 날씨를 바꾼다(깜빡임 방지).
 const WEATHER_HOLD_MS = 2000;
@@ -295,6 +299,7 @@ export function clearEmotion() {
   em.updatedAt = Date.now();
   em.valence = null;
   em.arousal = null;
+  em.ambiguousValence = false;
 }
 
 /* ---------- 6. 6감정 확률 → Valence/Arousal (PLAN 3.2, Russell 원형 모델) ---------- */
@@ -311,10 +316,13 @@ export function probsToVA(probs) {
 }
 
 /* ---------- 7. 날씨 판정 (사분면 규칙, PLAN 3.2) ----------
-   cause: 'quadrant'(사분면) | 'center'(원점 근처) | 'lowConfidence'(확신도 낮음) | 'noFace'(얼굴 없음) | 'noData'(표정 정보 없음) */
+   cause: 'quadrant'(사분면) | 'ambiguousSurprise'(놀람, 쾌/불쾌 방향 미정) | 'center'(원점 근처) | 'lowConfidence'(확신도 낮음) | 'noFace'(얼굴 없음) | 'noData'(표정 정보 없음) */
 export function classifyWeather(em, faceMissing) {
   if (faceMissing) return { weather: 'fog', cause: 'noFace' };
   if (em.valence === null || em.arousal === null) return { weather: 'fog', cause: 'noData' };
+  if (em.currentEmotion === 'surprise' && Math.abs(em.valence) < SURPRISE_AMBIGUOUS_V) {
+    return { weather: 'fog', cause: 'ambiguousSurprise' };
+  }
   if (em.confidence < FOG_CONFIDENCE) return { weather: 'fog', cause: 'lowConfidence' };
   if (Math.hypot(em.valence, em.arousal) < FOG_RADIUS) return { weather: 'fog', cause: 'center' };
   const pos = em.valence >= 0;
@@ -349,6 +357,7 @@ export function updateAffect(now = performance.now()) {
   // 얼굴 없음: 카메라 표정을 쓰는 중인데 얼굴이 사라졌을 때 (시뮬레이션 중에는 보지 않는다)
   const faceMissing = state.app.cameraOn && !state.app.simulate && state.vision.faceDetected === false;
   const { weather, cause } = classifyWeather(em, faceMissing);
+  em.ambiguousValence = cause === 'ambiguousSurprise'; // 지금 판정 기준(히스테리시스를 기다리지 않음)
 
   if (weather === em.weather) {
     pendingWeather = null;

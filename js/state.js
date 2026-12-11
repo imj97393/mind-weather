@@ -11,7 +11,8 @@ export const state = {
     valence: null,             // -1~1 쾌, 6감정 확률의 좌표 가중합 + EMA (PLAN 3.2). 표정 정보가 없으면 null
     arousal: null,             // -1~1 각성, 위와 같음
     weather: 'fog',            // sunny | breeze | rain | storm | fog (히스테리시스를 거친 확정 날씨)
-    weatherCause: 'noData',    // quadrant | center | lowConfidence | noFace | noData — 지금 날씨가 된 이유
+    ambiguousValence: false,   // true면 놀람이 1등인데 쾌/불쾌 방향을 알 수 없음 (5단계 챗봇이 되물을 때 사용)
+    weatherCause: 'noData',    // quadrant | ambiguousSurprise | center | lowConfidence | noFace | noData — 지금 날씨가 된 이유
     weatherPending: null,      // 바뀌기를 기다리는 날씨 후보(2초 유지되면 확정), 없으면 null
     focusState: 'focused',     // focused | drowsy | away | restless
     textEmotion: null,
