@@ -3,7 +3,7 @@
 import { state } from './state.js';
 import {
   WEATHER_NAMES, EMOTIONS, EMOTION_NAMES, LOW_CONFIDENCE,
-  analyzeScores, setEmotion, clearEmotion,
+  analyzeScores, setEmotion, clearEmotion, getSensitivity, setSensitivity,
 } from './emotion.js';
 import { loadApiKey, isKeyRemembered, saveApiKey, clearApiKey } from './chat.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
@@ -33,6 +33,7 @@ export function initUI() {
   initDevWeather();
   initEmotionCard();
   initSimulation();
+  initSensitivity();
   setWeather(state.emotion.weather);
   setInterval(renderTick, RENDER_INTERVAL_MS);
   renderTick();
@@ -219,7 +220,19 @@ function initEmotionCard() {
     list.append(li);
     bars[e] = { fill: li.querySelector('.emo-fill'), value: li.querySelector('.emo-value'), li };
   }
+
+  // 개발용 원점수 칸
+  const raw = $('raw-list');
+  for (const e of EMOTIONS) {
+    const dt = document.createElement('dt');
+    dt.textContent = EMOTION_NAMES[e];
+    const dd = document.createElement('dd');
+    dd.textContent = '—';
+    raw.append(dt, dd);
+    rawCells[e] = dd;
+  }
 }
+const rawCells = {};
 
 // 값이 바뀐 경우에만 DOM에 쓴다.
 function put(key, value, apply) {
@@ -277,7 +290,11 @@ function renderCamera() {
   });
 
   put('recalib', on && (v.status === 'calibrating' || v.status === 'running'), (ok) => { $('recalib').disabled = !ok; });
-  put('fps', on ? `${v.fps}회/초` : '—', (t) => { $('vision-fps').textContent = t; });
+  // 인식 속도: vision.js가 1초마다 값을 바꾸므로 화면도 1초마다 바뀐다. 카메라가 꺼지면 숨긴다.
+  put('fps', on ? v.fps : null, (n) => {
+    $('cam-fps').hidden = n === null;
+    if (n !== null) $('cam-fps').textContent = `인식 속도 ${n}회/초`;
+  });
 }
 
 function renderEmotion() {
@@ -311,6 +328,13 @@ function renderEmotion() {
     $('emotion-note').textContent = t;
     $('emotion-note').hidden = !t;
   });
+
+  // 원점수는 펼쳐 놓았을 때만 그린다.
+  if ($('dev-raw').open) {
+    for (const e of EMOTIONS) {
+      put(`raw-${e}`, has ? em.scores[e].toFixed(2) : '—', (t) => { rawCells[e].textContent = t; });
+    }
+  }
 }
 
 /* ---------- 개발용: 감정 시뮬레이션 ----------
@@ -361,6 +385,15 @@ function initSimulation() {
     }
     applySimulation();
   });
+}
+
+/* ---------- 개발용: 표정 민감도 (GAIN 전체에 곱함, sessionStorage에 저장) ---------- */
+function initSensitivity() {
+  const input = $('sens');
+  const show = (v) => { input.value = v; $('sens-value').textContent = v.toFixed(1); };
+  show(getSensitivity());
+  input.addEventListener('input', () => show(setSensitivity(input.value)));
+  $('sens-reset').addEventListener('click', () => show(setSensitivity(1)));
 }
 
 function setSimValues(preset) {

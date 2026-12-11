@@ -96,7 +96,10 @@
     <section class="mode-panel" id="mode-weather" role="tabpanel" aria-labelledby="tab-weather">
       <div class="weather-grid">
         <article class="card card--cam" aria-labelledby="cam-title">
-          <h2 class="card-title" id="cam-title">내 표정</h2>
+          <div class="card-head">
+            <h2 class="card-title" id="cam-title">내 표정</h2>
+            <span class="cam-fps" id="cam-fps" hidden>인식 속도 0회/초</span>
+          </div>
           <div class="cam-frame">
             <video id="cam-video" class="cam-video" playsinline muted hidden></video>
             <canvas id="cam-overlay" class="cam-overlay" hidden aria-hidden="true"></canvas>
@@ -121,6 +124,11 @@
             <p class="emotion-note" id="emotion-note">카메라를 켜면 여기에 표정 감정이 나타나요.</p>
             <ul class="emotion-bars" id="emotion-bars" aria-label="6감정 확률"></ul>
           </div>
+          <details class="dev-raw" id="dev-raw">
+            <summary>개발용: 감정 원점수 (softmax 전, 0~1)</summary>
+            <dl class="raw-list" id="raw-list"></dl>
+            <p class="raw-help">기쁨~두려움 = AU 평균 × 증폭 계수 × 민감도, 평온 = 기준값 − 다른 감정 최댓값</p>
+          </details>
         </article>
 
         <article class="card card--map" aria-labelledby="map-title">
@@ -187,7 +195,17 @@
             <button type="button" class="btn btn--ghost btn--small" data-preset="mixed">애매함</button>
           </div>
         </div>
-        <p class="sim-fps">얼굴 인식 속도: <span id="vision-fps">—</span></p>
+      </details>
+
+      <details class="dev-panel">
+        <summary>개발용: 표정 민감도</summary>
+        <div class="sens">
+          <label for="sens">민감도</label>
+          <input type="range" id="sens" min="0.5" max="2" step="0.1" value="1">
+          <output for="sens" id="sens-value">1.0</output>
+          <button type="button" class="btn btn--ghost btn--small" id="sens-reset">기본값(1.0)</button>
+        </div>
+        <p class="sim-help">감정별 증폭 계수 전체에 곱해져요. 표정이 잘 안 잡히면 올리고, 무표정인데 감정이 튀면 내리세요. 카메라 표정에만 적용되고(시뮬레이션은 그대로), 이 창을 닫으면 1.0으로 돌아가요.</p>
       </details>
     </section>
 

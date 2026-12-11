@@ -6,8 +6,44 @@
 //           AU4 = 분노·집중(p.7), AU1 = 놀람·슬픔(p.7)
 //   [외부]  수업 자료에 없는 조합. Ekman & Friesen의 FACS 문헌(감정별 AU 원형, EMFACS)에 근거:
 //           분노의 AU23/24, 놀람의 AU2·AU5·AU26, 두려움 전체(AU1+2+4+5+20)
-//   [설계]  평온(다른 점수가 모두 낮을 때), 슬픔 AU4의 조건부 반영, softmax 온도, 확신도 기준
+//   [설계]  평온(다른 점수가 모두 낮을 때), 슬픔 AU4의 조건부 반영, 증폭 계수, softmax 온도, 확신도 기준
 import { state } from './state.js';
+
+/* ================= 조정용 상수 (실제 얼굴로 시험하며 바꾸는 값은 모두 여기) =================
+   아래 숫자는 AI가 정한 출발값이다. 실제 얼굴로 확인하며 조정한다(notes/ai_usage.md 참고). */
+
+// 감정별 증폭 계수(GAIN). MediaPipe 블렌드셰이프는 표정을 지어도 0.1~0.4 정도로 작게 나오고,
+// 감정 점수는 AU 여러 개의 평균이라 더 작아진다. 그래서 감정마다 곱해 0~1 범위를 고르게 쓰게 한다.
+// - 값을 올리면 그 감정이 더 쉽게, 더 크게 잡힌다(너무 올리면 무표정에서도 튄다).
+// - 슬픔은 입꼬리 내림·눈썹 안쪽 올림 값이 특히 작게 나와 가장 크게 잡았다.
+// - 계산 결과는 1을 넘지 않게 자른다. 평온에는 곱하지 않는다.
+export const GAIN = {
+  joy: 2.5,
+  sad: 3.5,
+  angry: 3.0,
+  surprise: 2.5,
+  fear: 3.0,
+};
+
+// 평온 = NEUTRAL_BASE − (다른 감정 점수 중 최댓값), 0 미만은 0.
+// 무표정이면 평온이 이 값 근처로 높고, 어떤 표정이든 생기면 그만큼 바로 떨어진다.
+// 다른 감정 점수가 이 값의 절반을 넘으면 그 감정이 평온을 이긴다. 올리면 평온이 더 오래 버틴다.
+const NEUTRAL_BASE = 0.6;
+
+// softmax 온도. 작을수록 1등 감정에 확률이 몰려 막대가 뚜렷하게 갈린다(0.15 → 0.08).
+const SOFTMAX_TEMPERATURE = 0.08;
+
+// 확신도(0~1)가 이보다 낮으면 "아직 확실하지 않아요". 온도를 낮추면 확신도가 전체적으로 오르므로 함께 올렸다(0.4 → 0.5).
+export const LOW_CONFIDENCE = 0.5;
+
+// 슬픔에 AU4를 다 반영하려면 AU1이나 AU15가 이만큼 있어야 한다(0~이 값 사이는 서서히 반영).
+const SAD_AU4_GATE = 0.15;
+
+// 민감도: GAIN 전체에 한 번 더 곱하는 값. 개발용 패널 슬라이더로 바꾸고 sessionStorage에 저장한다.
+export const SENSITIVITY_MIN = 0.5;
+export const SENSITIVITY_MAX = 2.0;
+const SENSITIVITY_KEY = 'mw_sensitivity';
+/* ======================================================================================== */
 
 export const EMOTIONS = ['joy', 'sad', 'angry', 'surprise', 'fear', 'neutral'];
 
@@ -29,9 +65,30 @@ export const WEATHER_NAMES = {
 };
 
 export const BASELINE_MS = 2000;      // 기준선: 무표정 2초 평균 (PLAN 3.1)
-const SOFTMAX_TEMPERATURE = 0.15;     // 점수(0~1) 차이를 확률로 바꿀 때의 온도. 작을수록 한 감정에 쏠린다
-const SAD_AU4_GATE = 0.15;            // AU1이나 AU15가 이만큼 있어야 AU4를 슬픔에 다 반영
-export const LOW_CONFIDENCE = 0.4;    // 이보다 낮으면 "아직 확실하지 않아요"
+
+/* ---------- 민감도 ---------- */
+let sensitivity = loadSensitivity();
+
+function clampSensitivity(x) {
+  return Number.isFinite(x) ? Math.min(SENSITIVITY_MAX, Math.max(SENSITIVITY_MIN, x)) : 1;
+}
+
+function loadSensitivity() {
+  try {
+    const saved = sessionStorage.getItem(SENSITIVITY_KEY);
+    return saved === null ? 1 : clampSensitivity(Number(saved));
+  } catch {
+    return 1;
+  }
+}
+
+export function getSensitivity() { return sensitivity; }
+
+export function setSensitivity(value) {
+  sensitivity = clampSensitivity(Number(value));
+  try { sessionStorage.setItem(SENSITIVITY_KEY, String(sensitivity)); } catch { /* 저장 못 해도 이번 화면에서는 적용 */ }
+  return sensitivity;
+}
 
 /* ---------- 1. 블렌드셰이프 → AU 그룹 ---------- */
 // 좌우가 나뉜 블렌드셰이프는 평균을 낸다. 값은 모두 0~1.
@@ -100,7 +157,7 @@ export function smoothAU(prev, next, alpha) {
   return out;
 }
 
-/* ---------- 3. AU → 6감정 점수 (PLAN 3.1, 같은 가중치의 평균) ---------- */
+/* ---------- 3. AU → 6감정 점수 (PLAN 3.1의 AU 조합, 각 감정 안에서는 같은 가중치의 평균 × GAIN × 민감도) ---------- */
 const mean = (...xs) => xs.reduce((a, x) => a + x, 0) / xs.length;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 
@@ -116,9 +173,10 @@ export function scoreEmotions(au) {
     surprise: mean(au.AU1, au.AU2, au.AU5, au.AU26),         // AU1 [수업] p.7, AU2·5·26 [외부]
     fear: mean(au.AU1, au.AU2, au.AU4, au.AU5, au.AU20),     // 전부 [외부]: 수업 자료에 두려움 AU 설명 없음
   };
-  // 평온: 위 점수가 모두 낮을 때 높다 [설계]
-  scores.neutral = 1 - Math.max(...Object.values(scores));
-  for (const k in scores) scores[k] = clamp01(scores[k]);
+  for (const k in scores) scores[k] = clamp01(scores[k] * GAIN[k] * sensitivity);
+
+  // 평온: 다른 감정과 같은 방식(AU 평균)으로 경쟁하지 않고, 다른 감정 중 가장 큰 점수가 작을수록 높다 [설계]
+  scores.neutral = Math.max(0, NEUTRAL_BASE - Math.max(...Object.values(scores)));
   return scores;
 }
 
@@ -145,15 +203,18 @@ export function confidenceFromProbs(probs) {
 export function analyzeScores(scores) {
   const probs = softmax(scores);
   const currentEmotion = EMOTIONS.reduce((best, e) => (probs[e] > probs[best] ? e : best), EMOTIONS[0]);
-  return { currentEmotion, probs, confidence: confidenceFromProbs(probs) };
+  return { currentEmotion, probs, confidence: confidenceFromProbs(probs), scores };
 }
 
 /* ---------- 5. state.emotion에 쓰기 (표정 감정을 쓰는 곳은 여기 하나뿐) ---------- */
 // source: 'camera'(웹캠) | 'sim'(개발용 시뮬레이션)
-export function setEmotion({ currentEmotion, probs, confidence }, source) {
+export function setEmotion({ currentEmotion, probs, confidence, scores }, source) {
   const em = state.emotion;
   em.currentEmotion = currentEmotion;
-  for (const e of EMOTIONS) em.probs[e] = probs[e];
+  for (const e of EMOTIONS) {
+    em.probs[e] = probs[e];
+    em.scores[e] = scores?.[e] ?? 0;
+  }
   em.confidence = confidence;
   em.source = source;
   em.updatedAt = Date.now();
@@ -164,7 +225,10 @@ export function setEmotion({ currentEmotion, probs, confidence }, source) {
 export function clearEmotion() {
   const em = state.emotion;
   em.currentEmotion = null;
-  for (const e of EMOTIONS) em.probs[e] = 0;
+  for (const e of EMOTIONS) {
+    em.probs[e] = 0;
+    em.scores[e] = 0;
+  }
   em.confidence = 0;
   em.source = null;
   em.updatedAt = Date.now();

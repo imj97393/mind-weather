@@ -4,6 +4,7 @@ export const state = {
   emotion: {
     currentEmotion: null,      // joy | sad | angry | surprise | fear | neutral, 표정 정보가 없으면 null
     probs: { joy: 0, sad: 0, angry: 0, surprise: 0, fear: 0, neutral: 0 }, // softmax 확률(합 1)
+    scores: { joy: 0, sad: 0, angry: 0, surprise: 0, fear: 0, neutral: 0 }, // softmax 전 원점수(0~1, 디버그·조정용)
     confidence: 0,             // 0~1, 섀넌 엔트로피 기반 확신도
     source: null,              // 'camera' | 'sim'(개발용 시뮬레이션) | null(정보 없음)
     updatedAt: 0,              // 마지막으로 바뀐 시각(ms)

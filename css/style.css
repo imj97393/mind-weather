@@ -448,6 +448,19 @@ body.weather-fog { --blur: 18px; }
   transform: scaleX(0); transform-origin: left; transition: transform 0.1s linear;
 }
 .cam-controls { display: flex; gap: 6px; flex-wrap: wrap; }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.cam-fps { font-size: 0.75rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+
+/* 개발용 원점수 (기본은 접힘) */
+.dev-raw { font-size: 0.8rem; color: var(--ink-soft); }
+.dev-raw summary { cursor: pointer; }
+.raw-list {
+  display: grid; grid-template-columns: repeat(3, auto 1fr); gap: 2px 8px;
+  margin: 8px 0 4px; font-variant-numeric: tabular-nums;
+}
+.raw-list dt { color: var(--ink-soft); }
+.raw-list dd { margin: 0; color: var(--ink); font-weight: 500; }
+.raw-help { margin: 0; }
 
 /* 6감정 확률 */
 .emotion-box {
@@ -526,8 +539,10 @@ body.weather-fog { --blur: 18px; }
 .dev-panel summary { cursor: pointer; }
 .dev-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .sim { display: grid; gap: 8px; margin-top: 10px; }
-.sim-help, .sim-fps { margin: 0; color: var(--ink-soft); }
-.sim-fps { margin-top: 10px; }
+.sim-help { margin: 0; color: var(--ink-soft); }
+.sens { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0 6px; }
+.sens input { flex: 1 1 160px; max-width: 320px; }
+.sens output { min-width: 2.4em; font-variant-numeric: tabular-nums; font-weight: 700; }
 .sim-sliders { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 16px; }
 .sim-row { display: grid; grid-template-columns: 3.4em 1fr 2.6em; align-items: center; gap: 8px; }
 .sim-row output { font-variant-numeric: tabular-nums; text-align: right; }
