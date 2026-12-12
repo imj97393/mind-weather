@@ -334,6 +334,7 @@ export async function sendChat(userText) {
    키는 요청 헤더(x-goog-api-key)로만 쓰고, 결과 문구·콘솔 어디에도 넣지 않는다. 서버가 돌려준 오류 문장도 보여 주지 않고 상태 코드와 status 이름만 쓴다. */
 export const DIAG_REACH_MS = 8000;
 export const DIAG_GENERATE_MS = 12000;
+export const DIAG_PRIMARY_MS = 8000; // 기본 모델이 이 시간 안에 응답하지 않으면 예비 모델로 같은 요청을 한 번 더 보낸다
 const API_HOST_ROOT = 'https://generativelanguage.googleapis.com/';
 
 // 요청 한 번. 응답이 오면(4xx·5xx 포함) reached: true. 안 오면 시간 초과(timeout)와 연결 실패(network)를 error.name으로 나눈다.
@@ -420,7 +421,7 @@ const NEXT_GENERATE = [
 
 /* 반환: { ok, summary, steps: [{ id, name, status: 'run'|'ok'|'warn'|'fail'|'skip', detail, ms }], nextSteps }
    onUpdate(steps)는 단계가 바뀔 때마다 불린다(진행 상황을 화면에 바로 그리려고) */
-export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH_MS, generateMs = DIAG_GENERATE_MS } = {}) {
+export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH_MS, generateMs = DIAG_GENERATE_MS, primaryMs = DIAG_PRIMARY_MS } = {}) {
   const steps = [
     { id: 'reach', name: '① 도달 확인', status: 'run', detail: '구글 서버에 닿는지 확인하는 중…', ms: null },
     { id: 'key', name: '② 키 확인', status: 'skip', detail: '', ms: null },
@@ -429,7 +430,8 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   ];
   const [reach, key, model, gen] = steps;
   const set = (step, status, detail, ms = null) => { Object.assign(step, { status, detail, ms }); onUpdate(steps); };
-  const finish = (summary, nextSteps) => ({ ok: steps.every((x) => x.status === 'ok' || x.status === 'warn'), summary, steps, nextSteps });
+  // suggestion: { model } — 기본 모델 대신 이 모델이 더 빠를 때. 상수는 자동으로 바꾸지 않고 사용자에게 묻기만 한다
+  const finish = (summary, nextSteps, suggestion = null) => ({ ok: steps.every((x) => x.status === 'ok' || x.status === 'warn'), summary, steps, nextSteps, suggestion });
   const skipRest = (from, why) => steps.slice(from).forEach((x) => { if (x.status !== 'ok') { x.status = 'skip'; x.detail = why; } });
 
   const apiKey = loadApiKey();
@@ -511,20 +513,39 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
     return finish('모델 이름이 맞지 않아요.', NEXT_MODEL);
   }
 
-  /* ④ 생성: 토큰 16개, 생각 최소 */
+  /* ④ 생성: 토큰 16개, 생각 최소. 기본 모델이 primaryMs 안에 응답하지 않으면 예비 모델로 같은 요청을 한 번 더 */
   set(gen, 'run', `${useModel}에 짧은 요청을 보내는 중…`);
-  const send = (withThinking) => probe(`${API_BASE}/${useModel}:generateContent`, {
-    method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: '안녕' }] }],
-      generationConfig: { maxOutputTokens: 16, ...(withThinking ? { thinkingConfig: { thinkingLevel: 'MINIMAL' } } : {}) },
-    }),
-  }, generateMs);
-  const t4 = performance.now();
-  let r4 = await send(true);
-  if (r4.reached && r4.status === 400 && /thinking/i.test(String(r4.body?.error?.message ?? ''))) r4 = await send(false); // 이 모델이 생각 설정을 받지 않으면 빼고 한 번 더
-  const genMs = Math.round(performance.now() - t4);
+  const attempt = async (name, limitMs) => {
+    const send = (withThinking) => probe(`${API_BASE}/${name}:generateContent`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: '안녕' }] }],
+        generationConfig: { maxOutputTokens: 16, ...(withThinking ? { thinkingConfig: { thinkingLevel: 'MINIMAL' } } : {}) },
+      }),
+    }, limitMs);
+    const t0 = performance.now();
+    let r = await send(true);
+    if (r.reached && r.status === 400 && /thinking/i.test(String(r.body?.error?.message ?? ''))) r = await send(false); // 이 모델이 생각 설정을 받지 않으면 빼고 한 번 더
+    return { r, ms: Math.round(performance.now() - t0) };
+  };
+  const failText = (r) => (r.reached ? `HTTP ${r.status}${errStatus(r)}로 실패했어요` : r.kind === 'timeout' ? '시간 초과' : `연결 오류(${r.errName})`);
+  const canCompare = useModel === primary.name && FALLBACK_MODEL && FALLBACK_MODEL !== useModel && fallback?.state !== 'bad';
+
+  const first = await attempt(useModel, canCompare ? primaryMs : generateMs);
+  const r4 = first.r;
+  const genMs = first.ms;
+  if (!r4.reached && r4.kind === 'timeout' && canCompare) {
+    set(gen, 'run', `기본 ${useModel}이(가) ${sec(primaryMs)} 안에 응답하지 않았어요. 예비 ${FALLBACK_MODEL}로 같은 요청을 다시 보내는 중…`, first.ms);
+    const second = await attempt(FALLBACK_MODEL, generateMs);
+    const head = `기본 ${useModel}: ${sec(primaryMs)} 안에 응답이 없었어요 (시간 초과)`;
+    if (second.r.reached && second.r.status === 200) {
+      set(gen, 'warn', `${head}\n예비 ${FALLBACK_MODEL}: 응답했어요 (${sec(second.ms)})\n이 모델이 지금 더 빠르게 응답해요: ${FALLBACK_MODEL}`, first.ms + second.ms);
+      return finish(`지금은 예비 모델(${FALLBACK_MODEL})이 더 빠르게 응답해요.`, NEXT_GENERATE.slice(1), { model: FALLBACK_MODEL });
+    }
+    set(gen, 'fail', `${head}\n예비 ${FALLBACK_MODEL}: ${failText(second.r)}${second.r.reached ? '' : ` (${sec(generateMs)} 기준)`}\n기본·예비 모델 모두 응답하지 않아 네트워크 문제일 가능성이 커요.`, first.ms + second.ms);
+    return finish('기본·예비 모델 모두 응답하지 않았어요.', NEXT_NETWORK);
+  }
 
   if (!r4.reached) {
     set(gen, 'fail', r4.kind === 'timeout'

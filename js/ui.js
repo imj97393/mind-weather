@@ -668,6 +668,7 @@ function initChat() {
     const out = $('conn-result');
     btn.disabled = true;
     $('conn-next').hidden = true;
+    $('conn-ask').hidden = true;
     out.textContent = '4단계를 차례로 확인하는 중이에요… (길면 1분쯤 걸려요)';
     renderConnSteps([]);
     const res = await testConnection(renderConnSteps); // 단계별 결과·걸린 시간만 받는다. 키는 받지도, 표시하지도 않는다
@@ -675,6 +676,10 @@ function initChat() {
     const list = $('conn-next-list');
     list.replaceChildren(...res.nextSteps.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
     $('conn-next').hidden = res.nextSteps.length === 0;
+    if (res.suggestion) { // 상수는 자동으로 바꾸지 않는다. 바꿀지 사람에게 묻기만 한다
+      $('conn-ask').textContent = `이 모델이 지금 더 빠르게 응답해요: ${res.suggestion.model}\njs/chat.js의 GEMINI_MODEL 상수를 "${res.suggestion.model}"로 바꿀까요? 자동으로 바꾸지 않아요. 바꾸려면 Claude Code에 알려 주세요.`;
+      $('conn-ask').hidden = false;
+    }
     btn.disabled = false;
   });
 }
