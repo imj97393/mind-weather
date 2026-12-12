@@ -504,3 +504,28 @@
 | 세는 요청 | generateContent만(모델 목록·모델 조회 GET은 세지 않음) | RPM·RPD는 생성 요청 기준이라 판단 |
 | 일일 429 때 카운터 | 상한 18로 올림(표시는 18/20) | 요청의 "상한으로" |
 | 연결 테스트 확인 창 | 남은 1~3회일 때만(0회면 묻지 않고 ④를 건너뜀) | 0회면 생성 요청을 보내지 않으므로 |
+
+### 2026-12-12 · 8단계 보정: 모델 5개 순환·소진 시각 저장
+
+**내가 정한 설계/검토**
+- **AI Studio "비율 제한" 페이지를 스크롤해서 모델별 무료 한도를 직접 확인했다**: gemini-3.5-flash-lite·gemini-3.1-flash-lite 분당 15·하루 500(텍스트 출력), gemini-3.6-flash·3.8-flash 분당 5·하루 20(오늘 소진, 품질이 가장 좋은 편), Gemma 4 31B·26B 분당 30·하루 14,400·분당 토큰 16K, 나머지(Gemini 4 Neon/Carbon/Argon, 2 Flash, 3.1 Pro 등)는 한도 0.
+- **Flash Lite 계열의 일일 500회 한도를 발견해 기본 모델로 쓰고, 3.6/3.8 Flash는 시연용 "품질 우선 모드"로 쓰자고 제안했다.** 순서: 기본 3.5-flash-lite → 3.1-flash-lite → 3.6-flash → 3.8-flash → Gemma 4 31B / 품질 우선 3.8 → 3.6 → 3.5-lite → 3.1-lite → Gemma. **Hydrogen은 쓰지 않기로 했다.**
+- 그 밖에 요구한 설계: 모델 이름은 추측하지 말고 모델 목록 GET으로 매칭(Stable 우선, 가장 짧은 이름, sessionStorage 캐시, 실패하면 확인된 이름 3개만, 못 찾으면 "찾지 못함"), 모델별 한도 테이블(실제 한도의 80~90%, Gemma는 입력이 크면 분당 12), 한도 0 영구 제외, 일일 429면 retryDelay로 다시 쓸 시각을 저장해 새로고침 뒤에도 유지·"약 HH:MM 이후" 표시, 카드 문구(50회 초과 "충분해요", 확인 전 "첫 호출 때 확인돼요"), 메시지당 최대 2회·동시 호출 금지, thinking 400 학습, Gemma의 systemInstruction 400이면 첫 메시지에 붙이기, JSON 연속 2회 실패면 우선순위 하강, 모든 모델 같은 System Prompt, 응답 모델 이름은 개발용 패널에만.
+
+**AI(Claude Code)가 한 일**
+- `js/quota.js` 다시 씀: `MODEL_LIMITS`(lite/flash/gemma), `familyOf`·`minuteCapFor`(Gemma 큰 입력 12)·`dayCapFor`, `nextResetAt`(태평양 시간 자정, 1ms 단위·날짜별 캐시), `markDayExhausted(model, t, retryDelay)`(카운터 상한 + `mw_quota_until`), `markMinuteExhausted`, `excludeModel`(`mw_quota_excluded`), `markSeen`(`mw_quota_seen`, 한도 확인 여부), `budgetCheck`(excluded/day/minute), 품질 우선 토글 기억(`mw_quality_first`), `clockText`("약 HH:MM", 날짜가 다르면 "내일").
+- `js/chat.js`: `MODEL_CANDIDATES`(후보 id·match·fallback)와 `ORDER_DEFAULT`·`ORDER_QUALITY`, `matchModelName`(generateContent 지원, flash는 `-lite` 제외, image·tts·live 등 제외, preview·날짜판 뒤로, 짧은 이름 먼저), `ensureModelNames`(캐시 → 목록 GET → 실패 시 대체 이름, 5분 뒤 다시), `orderedCandidates`(모드 순서 → 마지막 성공 모델 앞으로 → JSON 실패로 내린 모델은 끝으로, 모드를 바꾸면 마지막 성공 모델 초기화), `budgetBlocked`(none/day/minute), `budgetSummary`, `noteQuota`(limit 0 → 제외 / 일일 → 시각 저장 / 분당 → 쉬기 + 1분 카운터 상한), 400 학습(`ADAPT`: noThinking·inlineSystem·noJson, sessionStorage `mw_model_adapt`), `inlineSystemPrompt`, `noteJsonResult`, 개발용 응답 로그. 감정 신호 패널의 note에서 모델 이름을 뺐다. 연결 테스트 ③은 목록으로 후보 5개 이름을 확인하고, Hydrogen 관련 코드는 지웠다.
+- `index.html`·`js/ui.js`: "응답 품질 우선(시연용)" 토글, 모델 표(모델·상태·오늘 사용/상한·지난 1분/상한·호출·성공·429·마지막 응답 시간·마지막 429), 표 아래 순서·이름 출처·마지막 응답 모델, 응답 로그(최근 10개). 구름이 카드·감정 사전 버튼 옆 문구는 `budgetSummary()` 하나로.
+- 검증(Node, 가짜 시계·가짜 저장소·가짜 fetch·가짜 모델 목록, 53/53): 위 요청 8가지 시나리오와 이름 매칭·캐시·분당 상한·카드 문구·연결 테스트·절약 모드·단어 72개. 결과는 `notes/test_results.md`. **실제 서버의 모델 목록 이름과 실제 Gemma 400 메시지·실제 429 "limit: 0" 형식, 실제 브라우저 화면은 확인하지 못했다.**
+
+**AI가 임의로 정한 값 (사용자 검토 필요)**
+| 항목 | 값 | 이유 |
+|---|---|---|
+| Gemma "입력이 크다" 기준 | 어림 500토큰 초과(글자 수 ÷ 2) | 16K ÷ 24회 ≈ 666토큰에서 여유. System Prompt가 길어 실제로는 거의 늘 12회가 됨 |
+| 마지막 성공 모델 우선 | 성공 모델을 맨 앞으로, 나머지는 모드 순서. 모드를 바꾸면 초기화 | "우선하되 모드의 순서를 따름" |
+| JSON 실패로 내린 모델 | 이 탭에서만 순서 끝(새로고침하면 원래대로) | 일시적인 형식 문제일 수 있어서 |
+| 400 학습 범위 | thinking·systemInstruction·JSON 형식(responseMimeType) 세 가지, sessionStorage | Gemma가 JSON 모드도 거부할 수 있어 함께 처리 |
+| 일일 429에 retryDelay가 없을 때 | 다음 태평양 시간 자정까지 | 일일 한도 초기화 시각 |
+| "한도 확인됨" | 그 모델에서 성공 또는 429 응답을 한 번이라도 받음(localStorage) | "한도는 첫 호출 때 확인돼요" 판단 |
+| 목록 조회 실패 뒤 재시도 | 5분 뒤 다음 메시지에서 | 매 메시지마다 느린 GET을 기다리지 않게 |
+| "예산 적음"(감정 사전 기본 버튼·연결 테스트 확인 창) | 쓸 수 있는 모델의 남은 호출 합 3회 이하 | 지난 보정 기준 유지 |

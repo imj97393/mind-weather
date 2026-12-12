@@ -9,7 +9,7 @@
 | # | 주소 | 누가 | 용도 | 보내는 내용 | 막았나 |
 |---|---|---|---|---|---|
 | 1 | `https://generativelanguage.googleapis.com/v1beta/models/{모델}:generateContent` (POST) | 앱 `js/chat.js` | 구름이 답변, 마음 이름 붙이기 요약, 연결 진단 ④ | 동적 System Prompt(감정 이름·V·A·날씨 같은 숫자 변수), 사용자가 쓴 글, 최근 대화. 마음 이름 붙이기에서는 "구름이에게 정리 받기"를 눌렀을 때만 상황·생각 글과 고른 감정 이름. 키는 `x-goog-api-key` 헤더. **영상·이미지·랜드마크 좌표는 넣지 않음**(코드 확인) | 허용 |
-| 2 | `https://generativelanguage.googleapis.com/v1beta/models?pageSize=…`, `…/models/{모델}` (GET) | 앱 `js/chat.js` 연결 진단 ①②③ | 서버 도달·키·모델 확인, ③에서 모델 목록(최대 3쪽)으로 Gemini 4 Hydrogen 이름 확인 | 본문 없음, 키 헤더만 | 허용 |
+| 2 | `https://generativelanguage.googleapis.com/v1beta/models?pageSize=…`, `…/models/{모델}` (GET) | 앱 `js/chat.js` 모델 이름 확인·연결 진단 ①②③ | 서버 도달·키 확인, 첫 요청 전과 연결 진단 ③에서 모델 목록(최대 3쪽, 생성 호출 예산에 세지 않음)으로 후보 5개의 정확한 이름 확인 | 본문 없음, 키 헤더만 | 허용 |
 | 3 | `https://generativelanguage.googleapis.com/` (GET, no-cors) | 앱 `js/chat.js` 연결 진단 ① 실패 시에만 | CORS 차단과 네트워크 단절 구분 | 본문·키 없음 | 허용 |
 | 4 | `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs` | 앱 `js/vision.js` (동적 import) | MediaPipe 라이브러리 내려받기 | 없음(내려받기만) | 스크립트라 connect-src 대상 아님 (허용) |
 | 5 | `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm/vision_wasm_internal.js` | MediaPipe (`<script>` 태그로 삽입) | wasm 로더 | 없음 | 스크립트라 connect-src 대상 아님 (허용) |
@@ -55,6 +55,6 @@ connect-src 'self' https://generativelanguage.googleapis.com
 - 로거 protobuf의 일부 칸(오류 카운터 2개, 빈 문자열 칸 3개)의 정확한 의미는 압축된 코드라 확인하지 못했다. 숫자·빈 문자열만 들어가는 것은 확인했다.
 - 메타 CSP는 `<meta>` 태그 뒤에 불러오는 자원부터 적용된다. 그래서 `<head>` 맨 앞(문자 인코딩 바로 뒤)에 두었다.
 
-## 5. 무료 API 한도와 호출 예산 (8단계 보정, 2026-12-12)
+## 5. 무료 API 한도와 호출 예산 (8단계 보정, 2026-12-12 갱신: 모델 5개 순환·소진 시각 저장)
 
-무료 API 한도(RPM 5, RPD 20) 때문에 호출 예산 관리와 오프라인 폴백을 설계했다. 사용자가 AI Studio "비율 제한" 페이지에서 무료 등급 한도가 모델당 분당 5회·하루 20회이고 일일 한도가 태평양 시간 자정에 초기화된다는 것을 확인했고, 이 숫자로는 시연·테스트 중 한도를 넘기기 쉽다. 그래서 `js/quota.js`가 모델별로 지난 60초 요청 수(상한 4회)와 오늘 요청 수(상한 18회, 날짜는 America/Los_Angeles 기준)를 세고, 여유가 있는 모델만 부르며, 여유가 없으면 Gemini를 부르지 않고 미리 쓴 오프라인 답변·템플릿 정리로 이어 간다(안내: "오늘 무료 AI 호출 한도를 거의 다 썼어요. 오프라인 모드로 이어 갈게요" / "잠깐 쉬어 갈게요"). 429(일일 한도)를 받으면 그 모델의 오늘 카운터를 바로 상한으로 올린다. 윤리 측면에서는 localStorage에 모델 이름·날짜·횟수만 저장하고 키·글 내용·시각 기록은 저장하지 않으며, 한도 때문에 AI가 빠져도 위기 안내(109·1577-0199)와 공감 우선 답변은 오프라인 경로에서 그대로 동작하게 했다. 카운터는 이 브라우저의 요청만 세므로 다른 기기에서 같은 키를 쓰면 실제 사용량과 다를 수 있다.
+무료 API 한도 때문에 호출 예산 관리와 오프라인 폴백을 설계했다. 사용자가 AI Studio "비율 제한" 페이지를 직접 스크롤해 모델별 무료 한도를 확인했다: gemini-3.5-flash-lite·3.1-flash-lite는 분당 15·하루 500, gemini-3.6-flash·3.8-flash는 분당 5·하루 20(RPM 5, RPD 20), Gemma 4 31B·26B는 분당 30·하루 14,400·분당 토큰 16K, 나머지(Gemini 4 Neon/Carbon/Argon, 2 Flash, 3.1 Pro 등)는 한도 0. 일일 한도는 태평양 시간 자정에 초기화된다. 그래서 하루 500회인 Flash-Lite를 기본 모델로, 품질이 좋은 3.8/3.6 Flash는 시연용 "응답 품질 우선" 모드에서 앞에 두고, Gemma 4 31B를 마지막 후보로 둔 5개 순환 구조를 만들었다(Hydrogen은 쓰지 않음). 모델 이름은 추측하지 않고 실행 중 모델 목록 GET으로 확인한다. `js/quota.js`가 모델별로 실제 한도의 약 80~90%인 상한(Flash-Lite 분당 12·하루 450, Flash 4·18, Gemma 24·12,000, 입력이 크면 분당 12)을 지키고, 일일 한도 429를 받으면 retryDelay로 "다시 쓸 수 있는 시각"을 계산해 저장해서 새로고침해도 그 시각 전에는 부르지 않으며, 한도 0이 확인된 모델은 영구 제외한다. 쓸 수 있는 모델이 없으면 Gemini를 부르지 않고 미리 쓴 오프라인 답변·템플릿 정리로 이어 간다. 윤리 측면에서는 localStorage에 모델 이름·날짜·횟수·시각만 저장하고 키·글 내용은 저장하지 않으며, 응답한 모델 이름은 개발용 패널에만 보여 준다. 어떤 모델이 답하든 같은 System Prompt(공감 우선, 진단 금지, 위기 시 109·1577-0199 안내)를 쓰고, systemInstruction을 받지 않는 모델에는 같은 프롬프트를 첫 메시지 앞에 붙여 보낸다. 한도 때문에 AI가 빠져도 위기 안내와 공감 우선 답변은 오프라인 경로에서 그대로 동작한다. 카운터는 이 브라우저의 요청만 세므로 다른 기기에서 같은 키를 쓰면 실제 사용량과 다를 수 있다.

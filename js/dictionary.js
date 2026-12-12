@@ -9,7 +9,7 @@ import { state } from './state.js';
 import { EMOTION_WORDS, WORDS_BY_NAME, QUADRANTS } from './emotionwords.js';
 import { snapshotFace } from './textemotion.js';
 import { recordEvent, EVENT, loopVerdict } from './timeline.js';
-import { requestGeminiOnce, isOfflineForced, isSaveMode, loadApiKey, remainingCallsToday, isBudgetLow } from './chat.js';
+import { requestGeminiOnce, isOfflineForced, isSaveMode, loadApiKey, isBudgetLow, budgetSummary } from './chat.js';
 import { hasCrisisSignal, CRISIS_MESSAGE } from './crisis.js';
 
 /* ==================== 설정 상수 ==================== */
@@ -625,21 +625,21 @@ function render() {
   if (flow.step === 4) renderResult();
 }
 
-// ③의 정리 버튼: "구름이에게 정리 받기" 옆에 오늘 남은 AI 호출 수. 예산이 적으면(3회 이하) 또는 절약 모드면 "AI 없이 정리하기"를 기본 버튼으로
+// ③의 정리 버튼: "구름이에게 정리 받기" 옆에 남은 AI 호출(구름이 카드와 같은 문구, 현재 우선 모델 기준).
+// 쓸 수 있는 모델의 남은 호출 합이 3회 이하이거나 절약 모드면 "AI 없이 정리하기"를 기본 버튼으로
 function renderAiButtons() {
   const ai = $('label-finish-ai');
   const local = $('label-finish-local');
   const note = $('label-ai-budget');
   if (!ai || !local) return;
   const save = isSaveMode();
-  const left = remainingCallsToday();
   const localFirst = save || isBudgetLow();
   ai.classList.toggle('btn--primary', !localFirst);
   ai.classList.toggle('btn--ghost', localFirst);
   local.classList.toggle('btn--primary', localFirst);
   local.classList.toggle('btn--ghost', !localFirst);
   if (note) {
-    note.textContent = save ? 'AI 호출 절약 모드라 AI 없이 정리돼요' : `오늘 남은 AI 호출 약 ${left}회`;
+    note.textContent = save ? 'AI 호출 절약 모드라 AI 없이 정리돼요' : budgetSummary().text;
   }
 }
 

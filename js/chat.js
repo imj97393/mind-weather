@@ -5,20 +5,33 @@
 import { collectSignals, buildSystemPrompt, analyzeConversation, PERSONAS, markLabelSuggested } from './persona.js';
 import { state } from './state.js';
 import { hasCrisisSignal, CRISIS_MESSAGE } from './crisis.js';
-import { budgetCheck, recordCall, markDayExhausted, remainingToday, budgetRows, LOW_BUDGET } from './quota.js';
+import {
+  budgetCheck, recordCall, markDayExhausted, markMinuteExhausted, excludeModel, isExcluded, markSeen, isSeen,
+  remainingFor, dayUsed, minuteUsed, minuteCapFor, dayCapFor, estimateTokens, clockText, LOW_BUDGET, PLENTY_BUDGET,
+} from './quota.js';
 
 /* ==================== 설정 상수 ==================== */
-// 모델 목록은 이 배열 하나로 관리한다(우선순위 순). 2026-12-12 공식 문서(aistudio.google.com/docs/models)에서 이름 확인.
-// 사용자 결정: 3.8-flash가 느려서 3.6-flash를 앞에 둔다. 메시지마다 "마지막으로 성공한 모델"을 먼저 시도하고, 쉬는 중인 모델은 건너뛴다.
-// Flash-Lite(gemini-3.5-flash-lite 등, Stable)는 공식 문서에서 무료 등급 한도가 더 넉넉하다는 숫자를 확인하지 못해 넣지 않았다
-// (모델별 한도표는 로그인해야 보이는 aistudio.google.com/rate-limit에만 있음, 2026-12-12 확인).
-// 무료 등급 한도는 모델당 RPM 5·RPD 20(사용자가 비율 제한 페이지에서 확인). 호출 예산은 js/quota.js(분당 4·하루 18로 여유).
-// Gemini 4 Hydrogen: 모델 목록 GET으로 정확한 이름과 generateContent 지원을 아직 확인하지 못해 넣지 않았다.
-//   연결 테스트 ③이 목록에서 찾아 이름을 보여 준다. 확인되면 이 배열의 세 번째에 넣는다.
-export const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-3.8-flash'];
-export const GEMINI_MODEL = GEMINI_MODELS[0];    // 진단·표시용 별칭(첫 번째 후보)
-export const FALLBACK_MODEL = GEMINI_MODELS[1];  // 진단·표시용 별칭(두 번째 후보)
+// 모델 후보 5개(8단계 보정: 모델 5개 순환). 무료 한도는 사용자가 AI Studio "비율 제한" 페이지에서 확인했다(js/quota.js 맨 위).
+// 정확한 모델 이름은 추측하지 않는다: 실행 중 모델 목록 GET(models.list, 호출 예산에 세지 않음)을 한 번 불러
+// generateContent를 지원하는 모델 중 이름에 match가 들어간 것을 고른다(Stable 우선, 여럿이면 이름이 가장 짧은 것). 결과는 sessionStorage에 캐시.
+// 목록 조회가 실패하면 fallback(이미 확인된 이름: 3.5-flash-lite, 3.6-flash, 3.8-flash)만 쓰고, 나머지는 "찾지 못함".
+// 한도 0인 모델(Gemini 4 Neon/Carbon/Argon, 2 Flash, 3.1 Pro 등)은 후보에 없다. Hydrogen은 쓰지 않기로 했다(사용자 결정).
+export const MODEL_CANDIDATES = [
+  { id: 'lite35', match: '3.5-flash-lite', fallback: 'gemini-3.5-flash-lite' },
+  { id: 'lite31', match: '3.1-flash-lite', fallback: null },
+  { id: 'flash36', match: '3.6-flash', fallback: 'gemini-3.6-flash' },
+  { id: 'flash38', match: '3.8-flash', fallback: 'gemini-3.8-flash' },
+  { id: 'gemma31', match: 'gemma-4-31b', fallback: null },
+];
+// 순서 두 가지: 기본(개발·평소, 하루 500회인 Flash-Lite 먼저) / 품질 우선(시연·캡처용, 개발용 토글)
+export const ORDER_DEFAULT = ['lite35', 'lite31', 'flash36', 'flash38', 'gemma31'];
+export const ORDER_QUALITY = ['flash38', 'flash36', 'lite35', 'lite31', 'gemma31'];
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const MODEL_NAMES_KEY = 'mw_model_names'; // sessionStorage: { names: { 후보 id: 모델 이름 | null }, at } — 키·글 없음
+const MODEL_ADAPT_KEY = 'mw_model_adapt'; // sessionStorage: 모델별로 배운 요청 방식 { noThinking: [], inlineSystem: [], noJson: [] }
+const LIST_TIMEOUT_MS = 6000;
+const LIST_RETRY_MS = 5 * 60000;          // 목록 조회가 실패하면 5분 동안은 대체 이름으로
+const JSON_FAILS_TO_DEMOTE = 2;           // JSON 파싱 연속 2회 실패 → 우선순위를 뒤로
 const HISTORY_TURNS = 6;          // 최근 대화 6턴(사용자·구름이 한 쌍 = 1턴)을 함께 보낸다
 const REQUEST_TIMEOUT_MS = 25000; // 기본 대기(진단 밖에서는 아래 메시지 예산이 우선)
 // 메시지 하나의 요청 규칙 (8단계 보정): 평소 1회, 최대 2회. 첫 시도 12초, 두 번째 8초, 합계 20초. 두 모델을 동시에 부르지 않는다.
@@ -32,9 +45,11 @@ const MINUTE_REST_STEPS_MS = [null, 2 * 60000, 5 * 60000, 10 * 60000];
 const MAX_REST_MS = 10 * 60000;
 const TIMEOUT_REST_MS = 30000;
 const QUOTA_TEXT = '한도 때문에 잠시 쉬어 가요.';
+const ZERO_TEXT = '이 모델은 무료 등급에서 쓸 수 없어요(한도 0). 후보에서 뺐어요.';
 // 호출 예산(js/quota.js)이 없을 때: 요청을 보내지 않고 오프라인으로 답한다
 export const BUDGET_DAY_TEXT = '오늘 무료 AI 호출 한도를 거의 다 썼어요. 오프라인 모드로 이어 갈게요.';
 export const BUDGET_MINUTE_TEXT = '잠깐 쉬어 갈게요. AI 호출이 1분 안에 몰려서 이번 답은 오프라인으로 해요.';
+export const BUDGET_NONE_TEXT = '지금 쓸 수 있는 AI 모델을 찾지 못했어요. 오프라인 모드로 이어 갈게요.';
 const DAY_TEXT = '이 모델은 오늘 한도를 다 썼어요. 내일 다시 시도해 주세요.';
 export const MIN_CALL_GAP_MS = 3000; // 생성 요청 사이 최소 간격 3초
 const CHAT_MAX_OUTPUT_TOKENS = 512;  // 구름이 답변(3문장 + JSON 몇 칸). 생각 토큰도 여기에 포함된다 (이전 1024)
@@ -54,8 +69,21 @@ export function thinkingLevelFor(model, wanted) {
   if (!ok) return wanted === 'minimal' ? 'low' : wanted;
   return ok.includes(wanted) ? wanted : ok[0];
 }
-// 400(thinking 관련)을 받아서 "생각 설정 없이" 보내기로 배운 모델. 이 탭이 열려 있는 동안만 기억한다.
-const noThinkingConfig = new Set();
+// 모델별로 400을 받아 배운 요청 방식(이 탭의 sessionStorage에 기억, 이미 배운 것은 유지):
+//   noThinking: thinking 설정을 거부 → 설정 없이 / inlineSystem: systemInstruction을 거부(Gemma 등) → 시스템 프롬프트를 첫 사용자 메시지 앞에
+//   noJson: JSON 응답 형식(responseMimeType)을 거부 → 글로 받고 parseChatJSON이 reply만 꺼낸다
+const ADAPT = { noThinking: new Set(), inlineSystem: new Set(), noJson: new Set() };
+function loadAdapt() {
+  try {
+    const o = JSON.parse(globalThis.sessionStorage?.getItem(MODEL_ADAPT_KEY) ?? '{}') ?? {};
+    for (const k of Object.keys(ADAPT)) for (const m of (Array.isArray(o[k]) ? o[k] : [])) ADAPT[k].add(String(m));
+  } catch { /* 없으면 처음부터 */ }
+}
+function learn(kind, model) {
+  ADAPT[kind].add(model);
+  try { globalThis.sessionStorage?.setItem(MODEL_ADAPT_KEY, JSON.stringify(Object.fromEntries(Object.entries(ADAPT).map(([k, v]) => [k, [...v]])))); } catch { /* 메모리로만 */ }
+}
+loadAdapt();
 /* ================================================== */
 
 const KEY_NAME = 'mw_gemini_key';
@@ -192,7 +220,7 @@ let lastNoticeKind = null;
 let noticeRepeat = 0;
 const REPEAT_NOTICES = ['이번에도 오프라인으로 답했어요.', null]; // 같은 이유가 두 번째면 짧게, 세 번째부터는 생략
 
-const ONCE_ONLY = ['nokey', 'forced', 'save', 'budget-day']; // 키 없음·강제·절약 모드 안내는 처음 한 번만
+const ONCE_ONLY = ['nokey', 'forced', 'save', 'budget-day', 'budget-none']; // 키 없음·강제·절약 모드 안내는 처음 한 번만
 
 function makeNotice(kind, text) {
   if (kind !== lastNoticeKind) {
@@ -269,7 +297,7 @@ function describeHttpError(status, body) {
 
 /* ---------- 호출 횟수(이번 세션, 메모리)와 생성 요청 간격 ---------- */
 // lastMs: 마지막 구름이 답변의 체감 시간(3초 간격 대기·두 번째 시도 포함), lastFetchMs: 마지막 생성 요청 하나의 서버 응답 시간
-const callStats = { total: 0, generate: 0, diagnose: 0, quota429: 0, lastMs: null, lastFetchMs: null };
+const callStats = { total: 0, generate: 0, diagnose: 0, list: 0, quota429: 0, lastMs: null, lastFetchMs: null };
 export function getCallStats() { return { ...callStats }; }
 function countCall(kind) {
   callStats.total += 1;
@@ -283,54 +311,148 @@ async function waitCallGap() {
   lastGenerateAt = performance.now();
 }
 
-/* ---------- 모델별 상태 (이 탭 메모리, 새로고침하면 초기화) ---------- */
+/* ---------- 모델 이름 확인 (models.list, 호출 예산에 세지 않음) ---------- */
+const SKIP_NAME = /image|tts|live|audio|embed|robotics|computer|native/i;
+const isPreviewName = (n) => /preview|exp(?:erimental)?\b|-\d{2}-\d{2}$/i.test(n);
+// 목록에서 후보 하나의 이름을 고른다: generateContent 지원 + 이름에 match 포함(flash는 flash-lite 제외), Stable 우선, 이름이 짧은 것
+export function matchModelName(models, match) {
+  const names = (models ?? [])
+    .filter((m) => (m?.supportedGenerationMethods ?? []).includes('generateContent'))
+    .map((m) => String(m.name ?? '').replace(/^models\//, ''))
+    .filter((n) => n.includes(match) && !SKIP_NAME.test(n) && (match.includes('lite') || !n.includes(`${match}-lite`)));
+  names.sort((a, b) => (isPreviewName(a) - isPreviewName(b)) || (a.length - b.length) || a.localeCompare(b));
+  return names[0] ?? null;
+}
+const fallbackNames = () => Object.fromEntries(MODEL_CANDIDATES.map((c) => [c.id, c.fallback]));
+let modelNames = null;     // { names, source: 'list' | 'cache' | 'fallback' }
+let listFailedAt = -Infinity;
+function readNameCache() {
+  try {
+    const o = JSON.parse(globalThis.sessionStorage?.getItem(MODEL_NAMES_KEY) ?? 'null');
+    if (o && typeof o.names === 'object') return { names: { ...fallbackNames(), ...o.names }, source: 'cache' };
+  } catch { /* 캐시 없음 */ }
+  return null;
+}
+export function namesFromList(models) {
+  return Object.fromEntries(MODEL_CANDIDATES.map((c) => [c.id, matchModelName(models, c.match)]));
+}
+function setNamesFromList(models) {
+  const names = namesFromList(models);
+  modelNames = { names, source: 'list' };
+  try { globalThis.sessionStorage?.setItem(MODEL_NAMES_KEY, JSON.stringify({ names, at: Date.now() })); } catch { /* 메모리로만 */ }
+  return modelNames;
+}
+// 첫 요청 전에 한 번: 캐시 → 목록 GET → 실패하면 대체 이름(5분 뒤 다시 시도)
+export async function ensureModelNames(apiKey, { force = false } = {}) {
+  if (!force && modelNames && modelNames.source !== 'fallback') return modelNames;
+  if (!force && !modelNames) { const c = readNameCache(); if (c) { modelNames = c; return c; } }
+  if (!force && performance.now() - listFailedAt < LIST_RETRY_MS && modelNames) return modelNames;
+  const list = await listAllModels({ 'x-goog-api-key': apiKey }, LIST_TIMEOUT_MS);
+  if (list) return setNamesFromList(list);
+  listFailedAt = performance.now();
+  if (modelNames && modelNames.source !== 'fallback' && modelNames.source !== 'unresolved') return modelNames; // 전에 확인한 이름은 그대로
+  modelNames = { names: fallbackNames(), source: 'fallback' };
+  return modelNames;
+}
+export function getModelNames() { return modelNames ?? { names: fallbackNames(), source: 'unresolved' }; }
+
+/* ---------- 순서: 모드 순서 → 마지막 성공 모델을 앞으로 → JSON을 자주 못 지킨 모델은 뒤로 ---------- */
+export const isQualityMode = () => !!state.app.qualityFirst;
+export function setQualityMode(on) {
+  state.app.qualityFirst = !!on;
+  lastSuccessModel = null; // 모드를 바꾸면 그 모드의 순서부터 다시
+}
+function modeIds() { return isQualityMode() ? ORDER_QUALITY : ORDER_DEFAULT; }
+// 지금 모드의 후보 이름(찾지 못한 후보는 빠짐, 같은 이름은 한 번만)
+export function candidateModels() {
+  const { names } = getModelNames();
+  return [...new Set(modeIds().map((id) => names[id]).filter(Boolean))];
+}
+// 예전 이름과의 호환: 지금 모드의 후보 목록
+export function activeModels() { return candidateModels(); }
+
+/* ---------- 모델별 상태 (이 탭 메모리) ---------- */
 const modelInfo = {};
 function mi(model) {
-  modelInfo[model] ??= { calls: 0, success: 0, quota429: 0, lastMs: null, restUntil: 0, restReason: null, consecutive429: 0, last429: null };
+  modelInfo[model] ??= { calls: 0, success: 0, quota429: 0, lastMs: null, restUntil: 0, restReason: null, consecutive429: 0, last429: null, jsonFails: 0 };
   return modelInfo[model];
 }
-GEMINI_MODELS.forEach(mi);
 let lastSuccessModel = null;
-
-export function restLeftMs(model, now = Date.now()) {
-  const r = mi(model).restUntil;
-  return r === Infinity ? Infinity : Math.max(0, r - now);
+const demoted = new Set(); // JSON 파싱 연속 실패로 뒤로 내린 모델(이 탭에서만)
+const responseLog = [];    // 개발용 패널 로그: { at, model, ms, ok, note } — 채팅 화면에는 모델 이름을 보여 주지 않는다
+const MAX_RESPONSE_LOG = 10;
+export function getResponseLog() { return responseLog; }
+function logResponse(model, ms, ok, note) {
+  responseLog.unshift({ at: new Date(), model, ms, ok, note });
+  responseLog.length = Math.min(responseLog.length, MAX_RESPONSE_LOG);
 }
+let lastInputTokens = 0;
+
+export function restLeftMs(model, now = Date.now()) { return Math.max(0, mi(model).restUntil - now); }
 export function isResting(model, now = Date.now()) { return restLeftMs(model, now) > 0; }
-// 이 모델을 지금 쓸 수 없는 이유: 'day'(오늘 한도·예산 소진) | 'minute'(분당 예산·잠시 쉬는 중) | null(사용 가능)
-export function blockReason(model, now = Date.now()) {
-  if (mi(model).restUntil === Infinity) return 'day';
-  const b = budgetCheck(model, now);
-  if (b.reason === 'day') return 'day';
+// 이 모델을 지금 쓸 수 없는 이유: 'excluded'(한도 0) | 'day'(오늘 한도 소진·다시 쓸 시각 전) | 'minute'(분당 상한·쉬는 중) | null
+export function blockReason(model, now = Date.now(), inputTokens = lastInputTokens) {
+  const b = budgetCheck(model, now, inputTokens);
+  if (b.reason === 'excluded' || b.reason === 'day') return b.reason;
   if (b.reason === 'minute' || isResting(model, now)) return 'minute';
   return null;
 }
-// 이번 메시지에서 시도할 순서: 마지막으로 성공한 모델 먼저, 그다음 배열 순서. 쉬는 중이거나 예산이 없는 모델은 뺀다.
-export function modelOrder(now = Date.now()) {
-  const order = lastSuccessModel ? [lastSuccessModel, ...GEMINI_MODELS.filter((m) => m !== lastSuccessModel)] : [...GEMINI_MODELS];
-  return order.filter((m) => !blockReason(m, now));
+export function orderedCandidates() {
+  let order = candidateModels();
+  if (lastSuccessModel && order.includes(lastSuccessModel) && !demoted.has(lastSuccessModel)) {
+    order = [lastSuccessModel, ...order.filter((m) => m !== lastSuccessModel)];
+  }
+  return [...order.filter((m) => !demoted.has(m)), ...order.filter((m) => demoted.has(m))];
 }
-// 쓸 수 있는 모델이 하나도 없을 때 그 이유: 모두 'day'면 'day', 하나라도 잠깐 기다리면 되는 모델이 있으면 'minute'. 쓸 수 있으면 null
-export function budgetBlocked(now = Date.now()) {
-  if (modelOrder(now).length) return null;
-  return GEMINI_MODELS.every((m) => blockReason(m, now) === 'day') ? 'day' : 'minute';
+// 이번 메시지에서 시도할 순서(쓸 수 있는 모델만)
+export function modelOrder(now = Date.now(), inputTokens = lastInputTokens) {
+  return orderedCandidates().filter((m) => !blockReason(m, now, inputTokens));
 }
-// 오늘 남은 AI 호출(이 브라우저 기준, 모든 모델 합)
-export function remainingCallsToday(now = Date.now()) { return remainingToday(GEMINI_MODELS, now); }
+// 쓸 수 있는 모델이 없을 때 그 이유: 'none'(후보 없음) | 'day'(모두 소진·제외) | 'minute'(잠깐 기다리면 되는 모델이 있음). 쓸 수 있으면 null
+export function budgetBlocked(now = Date.now(), inputTokens = lastInputTokens) {
+  if (modelOrder(now, inputTokens).length) return null;
+  const all = candidateModels();
+  if (!all.length) return 'none';
+  return all.every((m) => ['day', 'excluded'].includes(blockReason(m, now, inputTokens))) ? 'day' : 'minute';
+}
+// 가장 빨리 다시 쓸 수 있는 시각(모두 막혔을 때 안내용, ms). 없으면 null
+export function nextAvailableAt(now = Date.now()) {
+  const times = candidateModels().filter((m) => !isExcluded(m)).map((m) => {
+    const b = budgetCheck(m, now, lastInputTokens);
+    return Math.max(b.until ?? now, mi(m).restUntil || now);
+  });
+  return times.length ? Math.min(...times) : null;
+}
+// 쓸 수 있는 모델들의 오늘 남은 호출 합
+export function remainingCallsToday(now = Date.now()) {
+  return modelOrder(now).reduce((sum, m) => sum + remainingFor(m, now), 0);
+}
 export function isBudgetLow(now = Date.now()) { return remainingCallsToday(now) <= LOW_BUDGET; }
-export function getBudgetRows(now = Date.now()) {
-  return budgetRows(GEMINI_MODELS, now).map((r) => ({ ...r, restLeftMs: restLeftMs(r.model, now), block: blockReason(r.model, now) }));
+// 구름이 카드·감정 사전 버튼에 보여 줄 한 줄: 현재 우선 모델 기준
+export function budgetSummary(now = Date.now()) {
+  const order = modelOrder(now);
+  if (!order.length) {
+    const at = nextAvailableAt(now);
+    const why = budgetBlocked(now);
+    const head = why === 'minute' ? '잠깐 쉬어 가요. 지금은 오프라인으로 답해요' : '지금은 AI 호출을 쓸 수 없어 오프라인으로 답해요';
+    return { text: `${head}${at && why !== 'none' ? ` · ${clockText(at, now)} 이후 다시 가능해요` : ''}`, low: true, blocked: why };
+  }
+  const m = order[0];
+  if (!isSeen(m)) return { text: '한도는 첫 호출 때 확인돼요', low: false, blocked: null };
+  const left = remainingFor(m, now);
+  if (left > PLENTY_BUDGET) return { text: 'AI 호출은 충분해요', low: false, blocked: null };
+  return { text: `오늘 남은 AI 호출 약 ${left}회(이 브라우저 기준)`, low: isBudgetLow(now), blocked: null };
 }
 function restModel(model, ms, reason) {
   const s = mi(model);
-  if (s.restUntil === Infinity) return;
-  s.restUntil = ms === Infinity ? Infinity : Math.max(s.restUntil, Date.now() + ms);
+  s.restUntil = Math.max(s.restUntil, Date.now() + ms);
   s.restReason = reason;
 }
-export function allModelsOutForToday() { return GEMINI_MODELS.every((m) => blockReason(m) === 'day'); }
+export function allModelsOutForToday() { return budgetBlocked() === 'day' || budgetBlocked() === 'none'; }
 
 // 429 본문의 error.details에서 한도 정보를 읽는다(키는 들어 있지 않고, 들어 있어도 sanitize로 가린다).
 // QuotaFailure.violations[].quotaId / quotaMetric, RetryInfo.retryDelay. "PerDay"면 일일, "PerMinute"면 분당, 모르면 분당으로 취급.
+// 메시지에 "limit: 0"이 있으면 무료 등급에서 쓸 수 없는 모델(zero).
 export function parseQuota(body, retryAfterHeader) {
   const details = Array.isArray(body?.error?.details) ? body.error.details : [];
   let quotaId = null;
@@ -343,16 +465,17 @@ export function parseQuota(body, retryAfterHeader) {
   }
   const tag = `${quotaId ?? ''} ${quotaMetric ?? ''}`;
   const known = /PerDay/i.test(tag) ? 'day' : /PerMinute/i.test(tag) ? 'minute' : null;
+  const zero = /\blimit:\s*0(?![.\d])/i.test(String(body?.error?.message ?? '')) || details.some((d) => d?.metadata?.quota_limit_value === '0' || d?.quotaValue === '0');
   return {
     quotaId: quotaId ? sanitize(quotaId) : null,
     quotaMetric: quotaMetric ? sanitize(quotaMetric) : null,
     retryDelayMs: retryDelayMs(body, retryAfterHeader),
-    kind: known ?? 'minute',
-    guessed: !known,
+    kind: zero ? 'zero' : (known ?? 'minute'),
+    guessed: !zero && !known,
   };
 }
 
-// 429를 받은 모델을 쉬게 한다. 반환: 읽은 한도 정보
+// 429를 받은 모델 처리: 한도 0 → 영구 제외 / 일일 → 카운터 상한 + 다시 쓸 시각 저장 / 분당 → 쉬기 + 지난 1분 카운터 상한
 export function noteQuota(model, body, retryAfterHeader) {
   const s = mi(model);
   const q = parseQuota(body, retryAfterHeader);
@@ -360,10 +483,14 @@ export function noteQuota(model, body, retryAfterHeader) {
   s.consecutive429 += 1;
   s.last429 = { ...q, at: new Date() };
   callStats.quota429 += 1;
-  if (q.kind === 'day') {
-    restModel(model, Infinity, 'day');
-    markDayExhausted(model); // 일일 카운터를 바로 상한으로 (새로고침해도 오늘은 이 모델을 부르지 않는다)
+  if (q.kind === 'zero') {
+    excludeModel(model);
+  } else if (q.kind === 'day') {
+    markSeen(model);
+    markDayExhausted(model, Date.now(), q.retryDelayMs); // 새로고침해도 그 시각 전에는 부르지 않는다
   } else {
+    markSeen(model);
+    markMinuteExhausted(model);
     const n = s.consecutive429;
     const step = n === 1 ? (q.retryDelayMs ?? MINUTE_REST_DEFAULT_MS) : MINUTE_REST_STEPS_MS[Math.min(n - 1, MINUTE_REST_STEPS_MS.length - 1)];
     restModel(model, Math.min(Math.max(step, q.retryDelayMs ?? 0), MAX_REST_MS), 'minute');
@@ -375,21 +502,57 @@ function noteSuccess(model) {
   const s = mi(model);
   s.success += 1;
   s.consecutive429 = 0;
+  markSeen(model);
   lastSuccessModel = model;
 }
+// 구름이 답변 JSON을 지켰는지: 연속 2회 못 지키면 그 모델의 우선순위를 뒤로
+export function noteJsonResult(model, ok) {
+  const s = mi(model);
+  if (ok) { s.jsonFails = 0; return; }
+  s.jsonFails += 1;
+  if (s.jsonFails >= JSON_FAILS_TO_DEMOTE) {
+    demoted.add(model);
+    if (lastSuccessModel === model) lastSuccessModel = null;
+  }
+}
+export const isDemoted = (model) => demoted.has(model);
 
-// 테스트용: 모델별 상태를 새로고침한 것처럼 초기화
-export function _resetModelStates() {
+// 테스트용: 새로고침한 것처럼 메모리 상태를 초기화(localStorage 값은 그대로)
+export function _resetModelStates({ names = true } = {}) {
   for (const m of Object.keys(modelInfo)) delete modelInfo[m];
-  GEMINI_MODELS.forEach(mi);
   lastSuccessModel = null;
+  demoted.clear();
+  responseLog.length = 0;
+  lastInputTokens = 0;
+  if (names) { modelNames = null; listFailedAt = -Infinity; }
+  for (const set of Object.values(ADAPT)) set.clear();
+  loadAdapt();
 }
 
-// 개발용 패널 표: 모델별 호출 수·성공 수·429 수·마지막 응답 시간·쉬는 중 남은 시간·마지막 429 정보
+// 개발용 패널 표: 후보마다(찾지 못한 후보 포함) 이름·상태·오늘/지난 1분 사용과 상한·마지막 응답
 export function getModelStats(now = Date.now()) {
-  return GEMINI_MODELS.map((model) => {
+  const { names, source } = getModelNames();
+  const first = modelOrder(now)[0] ?? null;
+  const ids = modeIds();
+  return ids.map((id) => {
+    const cand = MODEL_CANDIDATES.find((c) => c.id === id);
+    const model = names[id];
+    if (!model) return { id, match: cand.match, model: null, status: 'notfound', source };
     const s = mi(model);
-    return { model, ...s, restLeftMs: restLeftMs(model, now), last429: s.last429 ? { ...s.last429 } : null, preferred: model === (modelOrder(now)[0] ?? null) };
+    const b = budgetCheck(model, now, lastInputTokens);
+    const block = blockReason(model, now);
+    return {
+      id, match: cand.match, model, source, ...s,
+      status: block ?? 'ok',
+      until: b.reason === 'day' ? b.until : null,
+      restLeftMs: Math.max(restLeftMs(model, now), b.reason === 'minute' ? b.waitMs : 0),
+      dayUsed: dayUsed(model, now), dayCap: dayCapFor(model),
+      minuteUsed: minuteUsed(model, now), minuteCap: minuteCapFor(model, lastInputTokens),
+      seen: isSeen(model), demoted: demoted.has(model),
+      adapt: Object.entries(ADAPT).filter(([, v]) => v.has(model)).map(([k]) => k),
+      last429: s.last429 ? { ...s.last429 } : null,
+      preferred: model === first,
+    };
   });
 }
 
@@ -405,15 +568,27 @@ export function retryDelayMs(body, retryAfterHeader) {
 /* ---------- Gemini 호출 ---------- */
 // 요청을 딱 한 번 보낸다(같은 모델 재시도 없음). 보내는 것: systemInstruction(텍스트) + contents(대화 글). 다른 데이터는 넣지 않는다.
 // opts.timeoutMs: 이 요청의 대기 시간, opts.deadline: 메시지 전체 예산이 끝나는 시각(performance.now 기준), opts.json: JSON으로 답하게
+// 시스템 프롬프트를 첫 사용자 메시지 앞에 붙인다(systemInstruction을 받지 않는 모델용). 안전 규칙은 같은 프롬프트라 그대로 적용된다
+export function inlineSystemPrompt(systemPrompt, contents) {
+  const out = contents.map((c) => ({ ...c, parts: c.parts.map((p) => ({ ...p })) }));
+  const first = out.find((c) => c.role === 'user');
+  if (first) first.parts[0].text = `[지침]\n${systemPrompt}\n\n[사용자 메시지]\n${first.parts[0].text}`;
+  return out;
+}
 async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
-  const useThinking = !noThinkingConfig.has(model);
+  const useThinking = !ADAPT.noThinking.has(model);
+  const inline = ADAPT.inlineSystem.has(model);
+  const useJson = !!opts.json && !ADAPT.noJson.has(model);
   const level = thinkingLevelFor(model, opts.thinking ?? THINKING_LEVEL);
   const maxTokens = opts.maxTokens ?? MAX_OUTPUT_TOKENS;
   const generationConfig = {
     maxOutputTokens: maxTokens,
     ...(useThinking ? { thinkingConfig: { thinkingLevel: level } } : {}),
-    ...(opts.json ? { responseMimeType: 'application/json' } : {}),
+    ...(useJson ? { responseMimeType: 'application/json' } : {}),
   };
+  const payload = inline
+    ? { contents: inlineSystemPrompt(systemPrompt, contents), generationConfig }
+    : { systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig };
   await waitCallGap();
   let timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
   if (opts.deadline) timeoutMs = Math.min(timeoutMs, opts.deadline - performance.now());
@@ -431,13 +606,14 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
     res = await fetch(`${API_BASE}/${model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig }),
+      body: JSON.stringify(payload),
       signal: controller.signal,
     });
   } catch (err) {
     if (err.name === 'AbortError') {
       s.lastMs = Math.round(performance.now() - tFetch);
       noteTimeout(model); // 시간 초과가 난 모델은 30초 쉰다
+      logResponse(model, s.lastMs, false, '시간 초과');
       throw new ChatError('timeout', `응답이 ${Math.round(timeoutMs / 1000)}초 넘게 없었어요.`);
     }
     throw new ChatError('network', '인터넷 연결을 확인해 주세요.');
@@ -451,14 +627,26 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
   callStats.lastFetchMs = ms;
   s.lastMs = ms;
   if (!res.ok) {
+    logResponse(model, ms, false, `HTTP ${res.status}`);
     logApiError({
       where: opts.label ?? '구름이 답변', model, status: res.status, body,
-      settings: `${useThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=${maxTokens}${opts.json ? ', JSON 모드' : ''}`,
+      settings: `${useThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=${maxTokens}${useJson ? ', JSON 모드' : ''}${inline ? ', 시스템 프롬프트를 첫 메시지에' : ''}`,
     });
-    // 이 모델이 생각 설정을 받지 않으면(400, 메시지에 thinking) 기억해 두고, 부른 쪽이 같은 모델로 한 번 더 보낸다(요청 수에 포함)
-    if (res.status === 400 && useThinking && /thinking/i.test(String(body?.error?.message ?? ''))) {
-      noThinkingConfig.add(model);
-      throw new ChatError('thinking', '생각 설정을 빼고 다시 보내요.', 400);
+    // 400으로 거부된 설정을 배운다: 기억해 두고 부른 쪽이 같은 모델로 한 번 더 보낸다(요청 수에 포함). 다음 요청부터는 처음부터 그 방식으로
+    const msg = String(body?.error?.message ?? '');
+    if (res.status === 400) {
+      if (!inline && /system.?instruction|developer instruction/i.test(msg)) {
+        learn('inlineSystem', model);
+        throw new ChatError('adapt', '시스템 프롬프트를 첫 메시지 앞에 붙여 다시 보내요.', 400);
+      }
+      if (useThinking && /thinking/i.test(msg)) {
+        learn('noThinking', model);
+        throw new ChatError('adapt', '생각 설정을 빼고 다시 보내요.', 400);
+      }
+      if (useJson && /response_?mime_?type|responseMimeType|json mode/i.test(msg)) {
+        learn('noJson', model);
+        throw new ChatError('adapt', 'JSON 형식 설정을 빼고 다시 보내요.', 400);
+      }
     }
     const err = describeHttpError(res.status, body);
     if (res.status === 429) err.quota = noteQuota(model, body, res.headers?.get?.('retry-after'));
@@ -478,6 +666,7 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
     throw new ChatError('empty', cand?.finishReason === 'MAX_TOKENS' ? '답이 길어져 끊겼어요.' : '빈 답이 왔어요.');
   }
   noteSuccess(model);
+  logResponse(model, ms, true, '응답');
   return text;
 }
 
@@ -488,6 +677,7 @@ export async function requestGeminiOnce(systemPrompt, userText, { json = false, 
   if (isSaveMode()) throw new ChatError('save', 'AI 호출 절약 모드라 보내지 않았어요.');
   const apiKey = loadApiKey();
   if (!apiKey) throw new ChatError('nokey', '키가 없어 보내지 않았어요.');
+  await ensureModelNames(apiKey);
   const { text } = await callGemini(apiKey, systemPrompt, [{ role: 'user', parts: [{ text: userText }] }], { json, label, thinking, maxTokens });
   return text;
 }
@@ -501,13 +691,16 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 // 모델 순환: 쉬지 않는 모델을 순서대로 하나씩(동시에 부르지 않음). 평소 1회, 최대 2회. 첫 시도 12초, 두 번째 8초, 합계 20초.
 // 429 → 그 모델은 쉬는 중(분당/일일) → 다음 모델. 시간 초과 → 30초 쉼 → 다음 모델. 404·5xx·빈 답 → 다음 모델.
 // 키·요청 형식·네트워크 문제는 모델을 바꿔도 같으니 바로 멈춘다. 모든 모델이 쉬는 중이거나 호출 예산(quota.js)이 없으면 요청 없이 'budget'.
+const BUDGET_TEXTS = { day: BUDGET_DAY_TEXT, minute: BUDGET_MINUTE_TEXT, none: BUDGET_NONE_TEXT };
 function restingError() {
-  const why = budgetBlocked() ?? (allModelsOutForToday() ? 'day' : 'minute');
-  const err = new ChatError('budget', why === 'day' ? BUDGET_DAY_TEXT : BUDGET_MINUTE_TEXT);
+  const why = budgetBlocked() ?? 'minute';
+  const err = new ChatError('budget', BUDGET_TEXTS[why]);
   err.budget = why;
   return err;
 }
+const contentsText = (contents) => contents.map((c) => c.parts.map((p) => p.text ?? '').join('')).join('\n');
 async function callGemini(apiKey, systemPrompt, contents, opts = {}) {
+  lastInputTokens = estimateTokens(systemPrompt + contentsText(contents)); // Gemma 분당 상한(입력이 크면 12회)에 쓴다
   const order = modelOrder();
   if (!order.length) throw restingError();
   const deadline = performance.now() + MESSAGE_BUDGET_MS;
@@ -523,12 +716,12 @@ async function callGemini(apiKey, systemPrompt, contents, opts = {}) {
     } catch (err) {
       lastErr = err;
       if (!(err instanceof ChatError)) throw err;
-      if (err.kind === 'thinking') continue; // 같은 모델, 생각 설정 없이 한 번 더
+      if (err.kind === 'adapt') continue; // 같은 모델, 배운 방식으로 한 번 더
       if (['key', 'request', 'blocked', 'network'].includes(err.kind)) throw err;
       idx += 1;
     }
   }
-  if (lastErr?.kind === 'quota') throw new ChatError('quota', lastErr.quota?.kind === 'day' ? DAY_TEXT : QUOTA_TEXT, 429);
+  if (lastErr?.kind === 'quota') throw new ChatError('quota', { day: DAY_TEXT, zero: ZERO_TEXT }[lastErr.quota?.kind] ?? QUOTA_TEXT, 429);
   if (!lastErr && budgetBlocked()) throw restingError();
   throw lastErr ?? restingError();
 }
@@ -610,9 +803,10 @@ export async function sendChat(userText) {
   if (isOfflineForced()) return offline('오프라인 강제(개발용) → 전송하지 않음', 'forced', '오프라인 강제 모드라 미리 쓴 답으로 답해요.');
   if (isSaveMode()) return offline('AI 호출 절약 모드 → 전송하지 않음', 'save', 'AI 호출 절약 모드라 미리 쓴 답으로 답해요.');
   if (!apiKey) return offline('API 키가 없어 전송하지 않음', 'nokey', '키가 없어 오프라인 모드로 답해요.');
+  await ensureModelNames(apiKey); // 첫 메시지 전에 한 번 모델 이름 확인(목록 GET, 호출 예산에 세지 않음)
+  lastInputTokens = estimateTokens(systemPrompt + contentsText(recentContents()));
   const blocked = budgetBlocked(); // 호출 예산: 쓸 수 있는 모델이 없으면 Gemini를 부르지 않는다
-  if (blocked === 'day') return offline('오늘 호출 예산 소진 → 전송하지 않음', 'budget-day', BUDGET_DAY_TEXT);
-  if (blocked === 'minute') return offline('분당 호출 예산·쉬는 중 → 전송하지 않음', 'budget-minute', BUDGET_MINUTE_TEXT);
+  if (blocked) return offline(`쓸 수 있는 모델 없음(${blocked}) → 전송하지 않음`, `budget-${blocked}`, BUDGET_TEXTS[blocked]);
 
   const t0 = performance.now();
   try {
@@ -622,6 +816,7 @@ export async function sendChat(userText) {
     const elapsedMs = Math.round(performance.now() - t0);
     callStats.lastMs = elapsedMs;
     const parsed = parseChatJSON(text);
+    noteJsonResult(model, parsed?.format === 'json'); // JSON을 못 지키면 reply만 쓰고, 연속 2회면 이 모델을 뒤로
     if (!parsed) throw new ChatError('format', '답의 형식을 읽지 못했어요.');
     lastRequest = {
       ...base,
@@ -631,7 +826,8 @@ export async function sendChat(userText) {
       format: parsed.format,
       fetchMs: callStats.lastFetchMs,
       attempts,
-      note: `${model}에 전송${attempts > 1 ? ` (요청 ${attempts}번)` : ''} · 서버 응답 ${(callStats.lastFetchMs / 1000).toFixed(1)}초(체감 ${(elapsedMs / 1000).toFixed(1)}초) · ${{ json: 'JSON 답', salvage: 'JSON이 잘려 답만 사용', text: 'JSON이 아니라 글 답' }[parsed.format]}`,
+      // 응답한 모델 이름은 개발용 패널(모델 표·응답 로그)에만 남기고, 채팅 카드의 감정 신호 패널에는 쓰지 않는다
+      note: `Gemini에 전송${attempts > 1 ? ` (요청 ${attempts}번)` : ''} · 서버 응답 ${(callStats.lastFetchMs / 1000).toFixed(1)}초(체감 ${(elapsedMs / 1000).toFixed(1)}초) · ${{ json: 'JSON 답', salvage: 'JSON이 잘려 답만 사용', text: 'JSON이 아니라 글 답' }[parsed.format]}`,
     };
     lastNoticeKind = null; // 연결되면 다음 오류 안내는 다시 처음부터
     const { reply } = parsed;
@@ -664,13 +860,13 @@ export const DIAG_PRIMARY_MS = 8000; // 기본 모델이 이 시간 안에 응�
 const API_HOST_ROOT = 'https://generativelanguage.googleapis.com/';
 
 // 요청 한 번. 응답이 오면(4xx·5xx 포함) reached: true. 안 오면 시간 초과(timeout)와 연결 실패(network)를 error.name으로 나눈다.
-async function probe(url, init, timeoutMs) {
+async function probe(url, init, timeoutMs, countAs = 'diagnose') {
   const t0 = performance.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const ms = () => Math.round(performance.now() - t0);
   try {
-    countCall('diagnose');
+    countCall(countAs);
     const res = await fetch(url, { ...init, signal: controller.signal });
     if (res.status === 429 && !String(url).includes(':generateContent')) callStats.quota429 += 1; // 생성 요청의 429는 noteQuota()가 센다
     let body = null;
@@ -711,39 +907,18 @@ function keyProblemText(r) {
 // 진단 중 받은 4xx/5xx를 "최근 API 오류"에 남긴다
 const noteDiagError = (r, where, model, settings) => { if (r.reached && r.status >= 400) logApiError({ where, model, status: r.status, body: r.body, settings }); };
 
-function pickFlashCandidates(models) {
-  return models
-    .filter((m) => /flash/i.test(m.name) && (m.supportedGenerationMethods ?? []).includes('generateContent'))
-    .map((m) => m.name.replace(/^models\//, ''))
-    .filter((n) => !/image|tts|live|audio|embed|robotics|computer/i.test(n))
-    .sort().reverse().slice(0, 5);
-}
-
 // 모델 목록 전체(최대 3쪽). GET이라 생성 호출 예산(RPM·RPD)은 쓰지 않는다. 실패하면 null
 async function listAllModels(headers, timeoutMs) {
   const found = [];
   let url = `${API_BASE}?pageSize=100`;
   for (let page = 0; page < 3 && url; page += 1) {
-    const r = await probe(url, { headers }, timeoutMs);
+    const r = await probe(url, { headers }, timeoutMs, 'list');
     if (!r.reached || r.status !== 200) return page === 0 ? null : found;
     found.push(...(r.body?.models ?? []));
     const next = r.body?.nextPageToken;
     url = next ? `${API_BASE}?pageSize=100&pageToken=${encodeURIComponent(next)}` : null;
   }
   return found;
-}
-
-// Gemini 4 Hydrogen 후보: 목록에서 이름이나 표시 이름에 "hydrogen"이 들어간 모델과 generateContent 지원 여부.
-// 찾아도 GEMINI_MODELS에 자동으로 넣지 않는다(사용자가 이름을 확인한 뒤 상수에 넣는다).
-export function findHydrogen(models) {
-  return (models ?? [])
-    .filter((m) => /hydrogen/i.test(`${m?.name ?? ''} ${m?.displayName ?? ''}`))
-    .map((m) => ({ name: String(m.name ?? '').replace(/^models\//, ''), displayName: m.displayName ?? '', generate: (m.supportedGenerationMethods ?? []).includes('generateContent') }));
-}
-function hydrogenText(list) {
-  if (list === null) return '\nGemini 4 Hydrogen: 모델 목록을 받지 못해 확인하지 못했어요.';
-  if (!list.length) return '\nGemini 4 Hydrogen: 모델 목록에 없어요(그래서 후보에 넣지 않아요).';
-  return `\nGemini 4 Hydrogen 후보: ${list.map((h) => `${h.name}${h.displayName ? ` (${h.displayName})` : ''} — generateContent ${h.generate ? '지원' : '미지원'}`).join(', ')}${list.some((h) => h.generate) && !list.some((h) => GEMINI_MODELS.includes(h.name)) ? '\n→ 아직 GEMINI_MODELS에는 없어요. 이 이름을 Claude Code에 알려 주면 세 번째 후보로 넣어요.' : ''}`;
 }
 
 const NEXT_NETWORK = [
@@ -756,7 +931,7 @@ const NEXT_KEY = [
   '키에 사용 제한(HTTP 리퍼러·IP)이 걸려 있으면 풀거나 이 사이트 주소를 허용하세요.',
 ];
 const NEXT_MODEL = [
-  '아래 후보 이름 중 하나로 js/chat.js 맨 위의 GEMINI_MODEL·FALLBACK_MODEL 상수를 바꾸세요(두 상수만 고치면 돼요).',
+  '개발용 패널 모델 표에서 "찾지 못함"인 후보를 확인하세요. 후보 이름은 js/chat.js 맨 위 MODEL_CANDIDATES의 match로 찾아요.',
   '공식 모델 문서에서 현재 이름을 한 번 더 확인하세요.',
 ];
 const NEXT_GENERATE = [
@@ -821,47 +996,30 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   else if (r1.status === 429) set(key, 'warn', '키는 맞는데 요청 한도에 걸렸어요(HTTP 429). 잠시 뒤 다시 해 보세요.', r1.ms);
   else set(key, 'warn', `키 확인이 분명하지 않아요 (HTTP ${r1.status}${errStatus(r1)}). 서버가 바쁘거나 일시적인 문제일 수 있어요.`, r1.ms);
 
-  /* ③ 모델: 이름으로 하나씩 조회해서 generateContent 지원 여부까지 본다. 쉬는 중인 모델은 건너뛴다 */
-  set(model, 'run', '모델 이름을 확인하는 중…');
-  const restText = (n) => { const left = restLeftMs(n); return left === Infinity ? '오늘 한도를 다 써서 쉬는 중' : `쉬는 중 (남은 ${Math.ceil(left / 1000)}초)`; };
-  const found = [];
+  /* ③ 모델: 모델 목록(GET, 호출 예산에 세지 않음)을 다시 불러 후보 5개의 정확한 이름을 확인하고 캐시를 새로 쓴다 */
+  set(model, 'run', '모델 목록에서 후보 이름을 확인하는 중…');
   const t3 = performance.now();
-  for (const name of GEMINI_MODELS) {
-    if (isResting(name)) { found.push({ name, state: 'resting', text: `${restText(name)}이라 건너뛰었어요.` }); continue; }
-    const r = await probe(`${API_BASE}/${name}`, { headers }, reachMs);
-    noteDiagError(r, '연결 진단 ③', name, `GET models/${name}`);
-    let verdict;
-    if (!r.reached) verdict = { name, state: 'unknown', text: `확인하지 못했어요(${r.kind === 'timeout' ? '시간 초과' : '연결 오류'}).` };
-    else if (r.status === 200) {
-      const okGen = (r.body?.supportedGenerationMethods ?? []).includes('generateContent');
-      verdict = okGen ? { name, state: 'ok', text: '있고 generateContent를 지원해요.' } : { name, state: 'bad', text: '있지만 generateContent를 지원하지 않아요.' };
-    } else if (r.status === 404) verdict = { name, state: 'bad', text: '목록에 없어요(404).' };
-    else verdict = { name, state: 'unknown', text: `확인하지 못했어요 (HTTP ${r.status}).` };
-    found.push(verdict);
-  }
-  const label = (v, i) => `${i + 1}순위 ${v.name}: ${v.text}`;
-  const anyBad = found.some((v) => v.state === 'bad');
-  const allModels = await listAllModels(headers, reachMs); // 목록 조회(GET)는 생성 호출 예산을 쓰지 않는다
-  const candidates = anyBad ? pickFlashCandidates(allModels ?? []) : [];
-  const candText = candidates.length ? `\n지원하는 Flash 계열 후보: ${candidates.join(', ')}` : (anyBad ? '\n지원하는 Flash 계열 후보를 목록에서 찾지 못했어요.' : '');
+  const resolved = await ensureModelNames(apiKey, { force: true });
   const modelMs = Math.round(performance.now() - t3);
-  const detail3 = found.map(label).join('\n') + candText + hydrogenText(allModels === null ? null : findHydrogen(allModels));
-  const usableNames = found.filter((v) => v.state === 'ok' || v.state === 'unknown').map((v) => v.name);
-  if (found.every((v) => v.state === 'ok')) set(model, 'ok', detail3, modelMs);
-  else if (usableNames.length) set(model, 'warn', detail3, modelMs);
-  else set(model, found.some((v) => v.state === 'resting') ? 'warn' : 'fail', detail3, modelMs);
+  const lines = MODEL_CANDIDATES.map((c) => {
+    const n = resolved.names[c.id];
+    if (!n) return `${c.match}: 찾지 못함${resolved.source === 'fallback' ? ' (목록 조회 실패, 확인된 이름이 없는 후보)' : ''}`;
+    const b = blockReason(n);
+    const tag = { excluded: ' · 제외(한도 0)', day: ' · 오늘 한도 소진', minute: ' · 쉬는 중' }[b] ?? '';
+    return `${c.match}: ${n}${resolved.source === 'fallback' ? ' (대체 이름)' : ''}${tag}`;
+  });
+  const foundCount = MODEL_CANDIDATES.filter((c) => resolved.names[c.id]).length;
+  const head3 = resolved.source === 'fallback'
+    ? '모델 목록을 받지 못해 이미 확인된 이름만 써요.'
+    : `모델 목록에서 후보 ${foundCount}/${MODEL_CANDIDATES.length}개를 찾았어요 (${isQualityMode() ? '품질 우선' : '기본'} 순서).`;
+  set(model, !foundCount ? 'fail' : resolved.source === 'fallback' || foundCount < MODEL_CANDIDATES.length ? 'warn' : 'ok', `${head3}\n${lines.join('\n')}`, modelMs);
 
-  // ④에서 쓸 순서: 구름이 답변과 같은 순서(마지막 성공 모델 먼저), 쉬는 중·없는 모델은 뺀다
-  const usable = modelOrder().filter((n) => usableNames.includes(n));
-  if (!usable.length && budgetBlocked()) {
-    const why = budgetBlocked();
-    set(gen, 'skip', `호출 예산이 없어 건너뛰었어요(요청을 보내지 않음). ${why === 'day' ? '오늘 예산(모델당 18회)을 다 썼어요.' : '지난 1분 예산(모델당 4회)을 다 썼거나 쉬는 중이에요.'}`);
-    return finish(why === 'day' ? BUDGET_DAY_TEXT : BUDGET_MINUTE_TEXT, []);
-  }
+  // ④에서 쓸 순서: 구름이 답변과 같은 순서, 쉬는 중·소진·제외·찾지 못한 모델은 뺀다
+  const usable = modelOrder();
   if (!usable.length) {
-    const allResting = found.every((v) => v.state === 'resting');
-    set(gen, 'skip', allResting ? '모든 모델이 쉬는 중이라 건너뛰었어요(요청을 보내지 않음).' : '쓸 수 있는 모델이 없어 건너뛰었어요.');
-    return finish(allResting ? (allModelsOutForToday() ? '모든 모델이 오늘 한도를 다 썼어요. 내일 다시 시도해 주세요.' : QUOTA_TEXT) : '모델 이름이 맞지 않아요.', allResting ? [] : NEXT_MODEL);
+    const why = budgetBlocked() ?? 'none';
+    set(gen, 'skip', why === 'none' ? '쓸 수 있는 모델을 찾지 못해 건너뛰었어요.' : `호출 예산이 없어 건너뛰었어요(요청을 보내지 않음). ${why === 'day' ? '모든 후보가 오늘 한도를 다 썼거나 제외됐어요.' : '지난 1분 상한에 닿았거나 쉬는 중이에요.'}`);
+    return finish(BUDGET_TEXTS[why], why === 'none' ? NEXT_MODEL : []);
   }
   const useModel = usable[0];
   const second = usable[1] ?? null;
@@ -886,21 +1044,22 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
       mi(name).lastMs = r.ms;
       if (!r.reached && r.kind === 'timeout') noteTimeout(name);
       else if (r.reached && r.status === 429) r.quota = noteQuota(name, r.body, null);
+      else if (r.reached) markSeen(name);
       else if (r.reached && r.status === 200) noteSuccess(name);
       return r;
     };
     const desc = (withThinking) => `${withThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=16`;
-    const useThinking = !noThinkingConfig.has(name);
+    const useThinking = !ADAPT.noThinking.has(name);
     const r = await send(useThinking);
     const spent = r.ms; // 3초 간격 대기는 빼고, 요청 자체에 걸린 시간만 더한다
     noteDiagError(r, '연결 진단 ④ 생성', name, desc(useThinking));
     if (useThinking && r.reached && r.status === 400 && /thinking/i.test(String(r.body?.error?.message ?? ''))) {
-      noThinkingConfig.add(name); // 이 모델은 생각 설정을 받지 않는다 → 다음 요청부터 빼고 보낸다(이번 테스트에서는 다시 보내지 않음)
+      learn('noThinking', name); // 이 모델은 생각 설정을 받지 않는다 → 다음 요청부터 빼고 보낸다(이번 테스트에서는 다시 보내지 않음)
       r.thinkingRejected = true;
     }
     return { r, ms: spent };
   };
-  const quotaText = (r) => (r.quota ? ` [${r.quota.kind === 'day' ? '일일 한도' : `분당 한도${r.quota.guessed ? '(추정)' : ''}`}${r.quota.quotaId ? ` · ${r.quota.quotaId}` : ''}${r.quota.retryDelayMs ? ` · retryDelay ${Math.round(r.quota.retryDelayMs / 1000)}초` : ''}]` : '');
+  const quotaText = (r) => (r.quota ? ` [${{ day: '일일 한도', zero: '한도 0 → 제외' }[r.quota.kind] ?? `분당 한도${r.quota.guessed ? '(추정)' : ''}`}${r.quota.quotaId ? ` · ${r.quota.quotaId}` : ''}${r.quota.retryDelayMs ? ` · retryDelay ${Math.round(r.quota.retryDelayMs / 1000)}초` : ''}]` : '');
   const failText = (r) => (r.reached ? `HTTP ${r.status}${errStatus(r)}로 실패했어요${quotaText(r)}` : r.kind === 'timeout' ? '시간 초과' : `연결 오류(${r.errName})`);
 
   const first = await attempt(useModel, second ? primaryMs : generateMs);
@@ -918,7 +1077,7 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
     const next = await attempt(second, generateMs);
     if (next.r.reached && next.r.status === 200) {
       set(gen, 'warn', `${head}\n${second}: 응답했어요 (${sec(next.ms)})\n이 모델이 지금 더 빠르게 응답해요: ${second}`, first.ms + next.ms);
-      return finish(`지금은 ${second}가 응답해요.`, NEXT_GENERATE.slice(1), firstTimedOut && useModel === GEMINI_MODELS[0] ? { model: second } : null);
+      return finish(`지금은 ${second}가 응답해요.`, NEXT_GENERATE.slice(1));
     }
     set(gen, 'fail', `${head}\n${second}: ${failText(next.r)}${next.r.reached ? '' : ` (${sec(generateMs)} 기준)`}\n두 모델 모두 응답하지 않았어요.`, first.ms + next.ms);
     return finish(first429 || (next.r.reached && next.r.status === 429) ? QUOTA_TEXT : '두 모델 모두 응답하지 않았어요.', first429 ? NEXT_GENERATE : NEXT_NETWORK);
@@ -932,7 +1091,7 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   }
   if (r4.status === 200) {
     const hasText = (r4.body?.candidates?.[0]?.content?.parts ?? []).some((x) => typeof x.text === 'string' && x.text.trim());
-    set(gen, 'ok', `${useModel}이(가) 응답했어요.${hasText ? '' : ' (토큰을 16개로 제한해서 본문은 비었지만 생성은 됐어요.)'}${useModel === GEMINI_MODELS[0] ? '' : ` (1순위 ${GEMINI_MODELS[0]}: ${({ bad: '쓸 수 없는 이름이라', resting: '쉬는 중이라' })[found[0]?.state] ?? '마지막으로 성공한 모델을 먼저 시도해서'} ${useModel}로 확인)`}`, genMs);
+    set(gen, 'ok', `${useModel}이(가) 응답했어요.${hasText ? '' : ' (토큰을 16개로 제한해서 본문은 비었지만 생성은 됐어요.)'}`, genMs);
     return finish('연결 성공: 4단계를 모두 통과했어요.', []);
   }
   const g = r4.status;
@@ -941,7 +1100,7 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
     return finish('키 문제로 보여요.', NEXT_KEY);
   }
   if (g === 404) { set(gen, 'fail', `모델을 찾지 못했어요 (HTTP 404). ${useModel} 이름을 확인해 주세요.`, genMs); return finish('모델 이름이 맞지 않아요.', NEXT_MODEL); }
-  if (g === 429) { set(gen, 'fail', `요청 한도에 걸렸어요 (HTTP 429)${quotaText(r4)}. 키와 모델은 정상이에요. 이 모델은 쉬는 중으로 표시했어요.`, genMs); return finish(r4.quota?.kind === 'day' ? DAY_TEXT : QUOTA_TEXT, NEXT_GENERATE); }
+  if (g === 429) { set(gen, 'fail', `요청 한도에 걸렸어요 (HTTP 429)${quotaText(r4)}. 키와 모델은 정상이에요. 이 모델은 쉬는 중으로 표시했어요.`, genMs); return finish({ day: DAY_TEXT, zero: ZERO_TEXT }[r4.quota?.kind] ?? QUOTA_TEXT, NEXT_GENERATE); }
   if (g >= 500) { set(gen, 'fail', `Gemini 서버가 바빠요 (HTTP ${g}${errStatus(r4)}).${serverLine(r4)}`, genMs); return finish('Gemini 서버가 바빠요.', NEXT_GENERATE); }
   set(gen, 'fail', `요청이 받아들여지지 않았어요 (HTTP ${g}${errStatus(r4)}).${serverLine(r4)}${g === 400 ? `\n해설: ${explainBadRequest(r4.body?.error?.message)}` : ''}`, genMs);
   return finish('글을 만드는 단계에서 막혔어요.', NEXT_GENERATE);

@@ -8,9 +8,10 @@ import {
 } from './emotion.js';
 import {
   loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE, testConnection,
-  getApiErrors, clearApiErrors, getCallStats, getModelStats, getBudgetRows, remainingCallsToday, isBudgetLow,
+  getApiErrors, clearApiErrors, getCallStats, getModelStats, remainingCallsToday, isBudgetLow, budgetSummary,
+  getResponseLog, setQualityMode, getModelNames,
 } from './chat.js';
-import { loadSaveMode, storeSaveMode, RPM_LIMIT, RPD_LIMIT, LOW_BUDGET } from './quota.js';
+import { loadSaveMode, storeSaveMode, loadQualityMode, storeQualityMode, clockText } from './quota.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
 import { analyzeMessage, applyReplyTextEmotion, textArousal, FACE_WINDOW_MS } from './textemotion.js';
 import { choosePersona } from './persona.js';
@@ -659,6 +660,10 @@ function initIncongruenceDev() {
   state.app.saveCalls = loadSaveMode(); // 새로고침해도 유지 (localStorage mw_save_calls)
   save.checked = state.app.saveCalls;
   save.addEventListener('change', () => { state.app.saveCalls = save.checked; storeSaveMode(save.checked); renderBudget(); });
+  const quality = $('quality-first');
+  setQualityMode(loadQualityMode()); // 새로고침해도 유지 (localStorage mw_quality_first, 기본 꺼짐)
+  quality.checked = state.app.qualityFirst;
+  quality.addEventListener('change', () => { setQualityMode(quality.checked); storeQualityMode(quality.checked); renderModelStats(); renderBudget(); });
   const force = $('force-offline');
   force.checked = state.app.forceOffline;
   force.addEventListener('change', () => { state.app.forceOffline = force.checked; });
@@ -714,7 +719,7 @@ function initChat() {
     if (Date.now() < connLockedUntil) return;
     // 연결 테스트도 생성 요청(모델당 최대 1회, 보통 1회)을 써서 호출 예산이 줄어든다. 남은 횟수가 적으면 먼저 묻는다
     const left = remainingCallsToday();
-    if (left <= LOW_BUDGET && left > 0
+    if (isBudgetLow() && left > 0
       && !window.confirm(`오늘 남은 AI 호출이 약 ${left}회예요(이 브라우저 기준).\n연결 테스트는 생성 요청을 1회(첫 모델이 안 되면 2회) 써요. 계속할까요?`)) return;
     connLockedUntil = Date.now() + CONN_TEST_LOCK_MS; // 한 번 누르면 15초 동안 다시 누를 수 없다(한도 보호)
     btn.disabled = true;
@@ -777,71 +782,71 @@ function lockConnButton() {
   connLockTimer = setInterval(paint, 500);
 }
 
-// 모델별 호출 관리 표 (chat.js가 센다, 메모리에만). 쉬는 중 남은 시간이 1초마다 바뀌므로 renderTick에서 바뀔 때만 다시 그린다
+// 모델 표 (chat.js·quota.js가 센다). 남은 시간이 1초마다 바뀌므로 renderTick에서 바뀔 때만 다시 그린다.
+// 응답한 모델 이름은 이 개발용 패널(표·응답 로그)에만 보여 주고 채팅 화면에는 쓰지 않는다.
 const fmtSec = (ms) => (ms === null || ms === undefined ? '—' : `${(ms / 1000).toFixed(1)}초`);
-function restLabel(m) {
-  if (m.restLeftMs === Infinity) return '오늘 한도 소진 (내일 다시 시도해 주세요)';
-  if (m.restLeftMs > 0) return `쉬는 중 ${Math.ceil(m.restLeftMs / 1000)}초 (${{ minute: '분당 한도', timeout: '시간 초과', day: '일일 한도' }[m.restReason] ?? m.restReason})`;
-  return m.preferred ? '사용 가능 · 다음에 먼저 시도' : '사용 가능';
+const ADAPT_NAMES = { noThinking: '생각 설정 뺌', inlineSystem: '지침을 첫 메시지에', noJson: 'JSON 설정 뺌' };
+function statusLabel(m) {
+  if (m.status === 'notfound') return `찾지 못함${m.source === 'fallback' ? ' (목록 조회 실패)' : m.source === 'unresolved' ? ' (첫 호출 때 확인)' : ''}`;
+  if (m.status === 'excluded') return '제외 (한도 0)';
+  if (m.status === 'day') return `오늘 한도 소진 · ${clockText(m.until)} 이후`;
+  if (m.status === 'minute') return `쉬는 중 · 남은 ${Math.ceil(m.restLeftMs / 1000)}초${m.restReason === 'timeout' ? ' (시간 초과)' : ''}`;
+  const extra = [m.preferred ? '다음에 먼저 시도' : '', m.seen ? '' : '한도 확인 전', m.demoted ? 'JSON 실패로 뒤로' : '', ...m.adapt.map((a) => ADAPT_NAMES[a])].filter(Boolean);
+  return `사용 가능${extra.length ? ` · ${extra.join(' · ')}` : ''}`;
 }
 function quotaLabel(q) {
   if (!q) return '—';
-  const kind = q.kind === 'day' ? '일일 한도' : `분당 한도${q.guessed ? '(추정)' : ''}`;
+  const kind = { day: '일일 한도', zero: '한도 0' }[q.kind] ?? `분당 한도${q.guessed ? '(추정)' : ''}`;
   return `${kind}${q.quotaId ? ` · ${q.quotaId}` : ''}${q.retryDelayMs !== null && q.retryDelayMs !== undefined ? ` · retryDelay ${Math.round(q.retryDelayMs / 1000)}초` : ''}`;
 }
+function modelCells(m) {
+  if (!m.model) return [`(${m.match})`, statusLabel(m), '—', '—', '—', '—', '—'];
+  return [m.model, statusLabel(m), `${m.dayUsed}/${m.dayCap}`, `${m.minuteUsed}/${m.minuteCap}`, `${m.calls} · ${m.success} · ${m.quota429}`, fmtSec(m.lastMs), quotaLabel(m.last429)];
+}
 function modelStatsKey() {
-  const rows = getModelStats();
-  return JSON.stringify(rows.map((m) => [m.calls, m.success, m.quota429, m.lastMs, m.restLeftMs === Infinity ? 'inf' : Math.ceil(m.restLeftMs / 1000), m.preferred, m.last429?.quotaId, m.last429?.kind]));
+  const log = getResponseLog()[0];
+  return JSON.stringify([getModelStats().map(modelCells), log ? log.at.getTime() : 0]);
 }
 function renderModelStats() {
   const body = $('model-stats-body');
   if (!body) return;
   body.replaceChildren(...getModelStats().map((m) => {
     const tr = document.createElement('tr');
-    for (const v of [m.model, restLabel(m), m.calls, m.success, m.quota429, fmtSec(m.lastMs), quotaLabel(m.last429)]) {
+    for (const v of modelCells(m)) {
       const td = document.createElement('td');
       td.textContent = String(v);
       tr.append(td);
     }
-    if (m.restLeftMs > 0) tr.className = 'is-resting';
+    if (m.status !== 'ok') tr.className = 'is-resting';
     return tr;
   }));
   const c = getCallStats();
-  $('model-stats-total').textContent = `이번 세션 총 요청 ${c.total}회 (답변·요약 ${c.generate}회, 연결 진단 ${c.diagnose}회) · 429 ${c.quota429}회`;
-}
-
-// AI 호출 예산 (js/quota.js): 개발용 패널에는 모델별 오늘·지난 1분 사용과 쉬는 시간, 구름이 카드에는 오늘 남은 횟수만
-const leftSec = (ms) => `${Math.ceil(ms / 1000)}초`;
-function budgetLine(r) {
-  let status = '사용 가능';
-  if (r.block === 'day') status = '오늘은 쉬는 중 (태평양 시간 자정에 초기화)';
-  else if (r.block === 'minute') {
-    const wait = Math.max(r.minuteWaitMs, r.restLeftMs === Infinity ? 0 : r.restLeftMs);
-    status = `쉬는 중 · 남은 ${leftSec(wait)}`;
-  }
-  return `${r.model} — 오늘 ${r.dayUsed}/${RPD_LIMIT} · 지난 1분 ${r.minuteUsed}/${RPM_LIMIT} · ${status}`;
-}
-function budgetKey() {
-  return JSON.stringify([state.app.saveCalls, getBudgetRows().map(budgetLine)]);
-}
-function renderBudget() {
-  const rows = getBudgetRows();
-  const dev = $('budget-dev');
-  if (dev) {
-    dev.replaceChildren(...rows.map((r) => {
+  const log = getResponseLog();
+  const lastOk = log.find((e) => e.ok);
+  const src = { list: '모델 목록에서 확인', cache: '모델 목록에서 확인(이 탭 캐시)', fallback: '목록 조회 실패 → 확인된 이름만', unresolved: '첫 호출 때 목록에서 확인' }[getModelNames().source];
+  $('model-stats-total').textContent = `${state.app.qualityFirst ? '품질 우선' : '기본'} 순서 · 이름: ${src} · 마지막 응답 모델: ${lastOk ? `${lastOk.model} (${fmtSec(lastOk.ms)})` : '—'}\n`
+    + `이번 세션 총 요청 ${c.total}회 (답변·요약 ${c.generate}회, 연결 진단 ${c.diagnose}회, 모델 목록 ${c.list}회) · 429 ${c.quota429}회`;
+  const list = $('model-log');
+  if (list) {
+    list.replaceChildren(...log.map((e) => {
       const li = document.createElement('li');
-      li.textContent = budgetLine(r);
-      if (r.block) li.className = 'is-blocked';
+      li.textContent = `${e.at.toLocaleTimeString('ko-KR', { hour12: false })} · ${e.model} · ${e.note} · ${fmtSec(e.ms)}`;
+      if (!e.ok) li.className = 'is-blocked';
       return li;
     }));
   }
+}
+
+// 구름이 카드 아래 한 줄: 현재 우선 모델 기준(충분하면 "충분해요", 한도 확인 전이면 숫자를 단정하지 않음)
+function budgetKey() {
+  return JSON.stringify([state.app.saveCalls, state.app.qualityFirst, budgetSummary()]);
+}
+function renderBudget() {
   const chat = $('budget-chat');
-  if (chat) {
-    chat.textContent = state.app.saveCalls
-      ? 'AI 호출 절약 모드라 AI를 부르지 않아요.'
-      : `오늘 남은 AI 호출 약 ${remainingCallsToday()}회(이 브라우저 기준)`;
-    chat.classList.toggle('is-low', !state.app.saveCalls && isBudgetLow());
-  }
+  if (!chat) return;
+  const b = budgetSummary();
+  chat.textContent = state.app.saveCalls ? 'AI 호출 절약 모드라 AI를 부르지 않아요.' : b.text;
+  chat.classList.toggle('is-low', !state.app.saveCalls && b.low);
 }
 
 // 이번 세션 Gemini 호출 수·429 횟수 (chat.js가 센다, 메모리에만)
