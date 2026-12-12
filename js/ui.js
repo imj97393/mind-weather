@@ -667,11 +667,41 @@ function initChat() {
     const btn = $('conn-test');
     const out = $('conn-result');
     btn.disabled = true;
-    out.textContent = '확인하는 중이에요… (재시도하면 최대 1분쯤 걸려요)';
-    const res = await testConnection(); // 성공/실패 이유만 받는다
-    out.textContent = res.message;
+    $('conn-next').hidden = true;
+    out.textContent = '4단계를 차례로 확인하는 중이에요… (길면 1분쯤 걸려요)';
+    renderConnSteps([]);
+    const res = await testConnection(renderConnSteps); // 단계별 결과·걸린 시간만 받는다. 키는 받지도, 표시하지도 않는다
+    out.textContent = res.summary;
+    const list = $('conn-next-list');
+    list.replaceChildren(...res.nextSteps.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+    $('conn-next').hidden = res.nextSteps.length === 0;
     btn.disabled = false;
   });
+}
+
+const CONN_ICONS = { run: '⏳', ok: '✅', warn: '⚠️', fail: '❌', skip: '⏭️' };
+function renderConnSteps(steps) {
+  $('conn-steps').replaceChildren(...steps.map((st) => {
+    const li = document.createElement('li');
+    li.className = `is-${st.status}`;
+    const icon = document.createElement('span');
+    icon.textContent = CONN_ICONS[st.status] ?? '';
+    icon.setAttribute('aria-hidden', 'true');
+    const body = document.createElement('span');
+    const name = document.createElement('span');
+    name.className = 'conn-name';
+    name.textContent = st.name;
+    const detail = document.createElement('span');
+    detail.className = 'conn-detail';
+    detail.style.whiteSpace = 'pre-line';
+    detail.textContent = st.detail;
+    body.append(name, detail);
+    const ms = document.createElement('span');
+    ms.className = 'conn-ms';
+    ms.textContent = st.ms === null ? '' : `${(st.ms / 1000).toFixed(2)}초`;
+    li.append(icon, body, ms);
+    return li;
+  }));
 }
 
 function addMsg(kind, text) {

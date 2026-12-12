@@ -5,7 +5,7 @@
 // 모든 기록은 이 탭의 메모리(배열)에만 있다. 서버로 보내지 않고, sessionStorage·localStorage에도 쓰지 않는다. 새로고침하면 사라진다.
 // 대화 글 내용은 저장하지 않는다. 대화 이벤트에는 글의 감정 이름과 V만 남긴다.
 import { state } from './state.js';
-import { WEATHER_NAMES } from './emotion.js';
+import { WEATHER_NAMES, EMOTION_NAMES } from './emotion.js';
 import { PERSONAS } from './persona.js';
 
 /* ==================== 설정 상수 ==================== */
@@ -35,7 +35,7 @@ const EVENT_TYPES = new Set(Object.values(EVENT));
 const EVENT_ICONS = { incongruence: '🎭', chat: '💬', tool: '🔧' }; // 차트에 표시하는 이벤트
 const EVENT_NAMES = {
   incongruence: '불일치 감지', chat: '대화', reply: '구름이 답변', tool: '도구',
-  weatherChange: '날씨 전환', baseline: '기준선 재보정',
+  weatherChange: '날씨 전환', baseline: '기준선 보정',
 };
 const INCONGRUENCE_NAMES = { masking: '밝은 표정 + 힘든 말', calm: '잔잔한 표정 + 힘든 말', reverse: '무거운 표정 + 괜찮다는 말', weak: '조금 다름' };
 
@@ -49,10 +49,20 @@ const WEATHER_COLORS = {
   fog: '#aab4be',
 };
 const BAND_ALPHA = 0.2;
+const ICON_TOP_V = 0.9;     // 첫째 줄 아이콘의 높이(y축 값)
+const LANE_STEP_V = 0.16;   // 가까운 이벤트가 겹칠 때 한 칸 아래로 내리는 간격(y축 값, 약 18px)
+const MAX_LANES = 4;
+const ICON_GAP_PX = 22;     // 이 거리보다 가까우면 같은 줄에 두지 않고 엇갈린다
 const V_COLOR = '#e8743b';
 const A_COLOR = '#3f7fd0';
 
-export const CSV_COLUMNS = ['t', 'emotion', 'valence', 'arousal', 'confidence', 'weather', 'focusState', 'focusScore', 'riskScore', 'mode', 'event'];
+// CSV는 한국어 머리글·값으로 낸다 (엑셀에서 바로 읽을 수 있게). 내부 로그 필드 이름(t, valence 등)은 그대로.
+export const CSV_HEADERS = ['측정시각', '경과초', '감정', '쾌', '각성', '확신도', '날씨', '집중상태', '집중점수', '위험점수', '모드', '이벤트', '이벤트상세'];
+const CSV_WEATHER = { sunny: '햇살', breeze: '산들바람', rain: '비', storm: '폭풍', fog: '안개' };
+const CSV_FOCUS = { focused: '집중', drowsy: '졸림', away: '자리 비움', restless: '산만' };
+const CSV_MODE = { weather: '마음 날씨', focus: '집중 모드', tools: '마음 쉼터', timeline: '마음 일지' };
+const CSV_SOURCE = { dict: '사전', gemini: 'Gemini', demo: '데모' };
+const CSV_BASELINE = { cameraStart: '카메라 시작', manual: '직접 다시 맞춤' };
 
 /* ---------- 1. 기록 (메모리만) ---------- */
 const log = [];      // { t, emotion, valence, arousal, confidence, weather, focusState, focusScore, riskScore, mode, event, events, demo }
@@ -90,6 +100,7 @@ function recordTick() {
   const hasFocus = typeof em.focusScore === 'number'; // 집중 판정(9단계) 전에는 자리만 두고 null
   const row = {
     t,
+    ts: Date.now(), // 실제 시각(ms). 표시할 때 브라우저 로컬 시간대로 바꾼다
     emotion: ok ? em.currentEmotion : null,
     valence: ok ? r2(em.valence) : null,
     arousal: ok ? r2(em.arousal) : null,
@@ -128,6 +139,7 @@ export function recordEvent(type, data = {}) {
   const ev = {
     id: nextEventId++,
     t: Math.round(elapsed() * 10) / 10,
+    ts: Date.now(),
     type,
     data: { ...data },
     weather: em.weather,
@@ -213,6 +225,29 @@ function fmtDuration(sec) {
   if (m) return `${m}분 ${r}초`;
   return `${r}초`;
 }
+const p2 = (n) => String(n).padStart(2, '0');
+export function fmtTimeOfDay(ts) { // HH:mm:ss (브라우저 로컬 시간대)
+  const d = new Date(ts);
+  return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+}
+export function fmtDateTime(ts) { // YYYY-MM-DD HH:mm:ss
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${fmtTimeOfDay(ts)}`;
+}
+// 경과 초(t) → 실제 시각(ms): 가장 가까운 로그 줄의 시각에서 차이만큼 더한다 (차트 가로축·툴팁용)
+function tsAtT(t) {
+  if (!log.length) return null;
+  let lo = 0;
+  let hi = log.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (log[mid].t < t) lo = mid + 1; else hi = mid;
+  }
+  const a = log[lo];
+  const b = log[lo - 1];
+  const row = b && Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a;
+  return row.ts + (t - row.t) * 1000;
+}
 function fmtClock(t) {
   const s = Math.max(0, Math.round(t));
   const h = Math.floor(s / 3600);
@@ -258,7 +293,14 @@ export function summarize(rows = log, evs = events) {
       };
     }
   }
+  let startTs = null;
+  let endTs = null;
+  for (const r of rows) {
+    if (startTs === null || r.ts < startTs) startTs = r.ts;
+    if (endTs === null || r.ts > endTs) endTs = r.ts;
+  }
   return {
+    startTs, endTs,
     span, totalValid, avgV: r2(avgV), avgA: r2(avgA), sec, topWeather, trend,
     incongruences: evs.filter((e) => e.type === EVENT.INCONGRUENCE).length,
     hasDemo: rows.some((r) => r.demo),
@@ -266,13 +308,33 @@ export function summarize(rows = log, evs = events) {
 }
 
 /* ---------- 4. CSV 내보내기 (실제 기록만, 데모 제외) ---------- */
-function eventCsv(ev) {
-  const parts = Object.entries(ev.data).map(([k, v]) => `${k}=${v}`);
-  if (ev.loop) {
-    parts.push(ev.loop.status === 'ok' ? `deltaV=${ev.loop.delta}`
-      : ev.loop.status === 'pending' ? 'deltaV=measuring' : 'deltaV=unmeasurable');
+const num2 = (x) => (x === null || x === undefined ? '없음' : `${x > 0 ? '+' : ''}${x.toFixed(2)}`);
+function loopCsv(ev) {
+  const L = ev.loop;
+  if (!L) return '';
+  if (L.status === 'ok') return `쾌 변화(Δ) ${num2(L.delta)} ${VERDICT_TEXT[loopVerdict(L.delta)]}`;
+  return L.status === 'pending' ? '쾌 변화 측정 중' : '쾌 변화 측정 불가';
+}
+
+// 이벤트 상세: 글 내용은 넣지 않는다. 유형·도구 이름·수치만.
+function eventDetail(ev) {
+  const d = ev.data;
+  switch (ev.type) {
+    case EVENT.INCONGRUENCE:
+      return `유형: ${INCONGRUENCE_NAMES[d.type] ?? d.type ?? '알 수 없음'}; 표정 쾌 ${num2(d.faceV)}; 말 쾌 ${num2(d.textV)}; 차이 ${d.gap === null || d.gap === undefined ? '없음' : d.gap.toFixed(2)}`;
+    case EVENT.CHAT:
+      return `글 감정: ${d.textEmotion ?? '없음'}; 글 쾌 ${num2(d.textV)}; 분석: ${CSV_SOURCE[d.source] ?? d.source ?? '없음'}`;
+    case EVENT.REPLY:
+      return `페르소나: ${PERSONAS[d.persona]?.name ?? '알 수 없음'}; ${d.mode === 'online' ? '온라인 답변' : d.mode === 'offline' ? '오프라인 답변' : '데모 답변'}; ${loopCsv(ev)}`;
+    case EVENT.TOOL:
+      return `도구: ${d.name ?? '이름 없음'}; ${d.phase === 'start' ? '시작' : '종료'}${ev.loop ? `; ${loopCsv(ev)}` : ''}`;
+    case EVENT.WEATHER_CHANGE:
+      return `${CSV_WEATHER[d.from] ?? d.from} → ${CSV_WEATHER[d.to] ?? d.to}`;
+    case EVENT.BASELINE:
+      return `이유: ${CSV_BASELINE[d.reason] ?? d.reason ?? '알 수 없음'}`;
+    default:
+      return '';
   }
-  return parts.length ? `${ev.type}(${parts.join(';')})` : ev.type;
 }
 
 function csvCell(value) {
@@ -281,13 +343,25 @@ function csvCell(value) {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+function csvRow(r) {
+  const evs = r.events;
+  return [
+    fmtDateTime(r.ts), r.t,
+    r.emotion ? (EMOTION_NAMES[r.emotion] ?? r.emotion) : '',
+    r.valence, r.arousal, r.confidence,
+    CSV_WEATHER[r.weather] ?? r.weather,
+    r.focusState ? (CSV_FOCUS[r.focusState] ?? r.focusState) : '',
+    r.focusScore, r.riskScore,
+    CSV_MODE[r.mode] ?? r.mode,
+    evs.map((e) => EVENT_NAMES[e.type]).join(' | '),
+    evs.map(eventDetail).join(' | '),
+  ];
+}
+
 export function buildCsv(rows) {
-  const lines = [CSV_COLUMNS.join(',')];
-  for (const r of rows) {
-    const rowOut = { ...r, event: r.events.length ? r.events.map(eventCsv).join(' | ') : '' };
-    lines.push(CSV_COLUMNS.map((c) => csvCell(rowOut[c])).join(','));
-  }
-  return `﻿${lines.join('\r\n')}\r\n`; // UTF-8 BOM: 한국어 엑셀에서 글자가 깨지지 않게
+  const lines = [CSV_HEADERS.join(',')];
+  for (const r of rows) lines.push(csvRow(r).map(csvCell).join(','));
+  return `\uFEFF${lines.join('\r\n')}\r\n`; // UTF-8 BOM: 한국어 엑셀에서 글자가 깨지지 않게
 }
 
 function todayStamp() {
@@ -356,6 +430,7 @@ export function fillDemo() {
   };
   const gap = (s) => s >= 262 && s <= 276; // 카메라가 꺼진 구간 → null로 끊김
 
+  const nowTs = Date.now(); // 데모의 마지막 줄이 지금, 첫 줄이 5분 전이 되게
   const rows = [];
   let v = SEG[0][2];
   let a = SEG[0][3];
@@ -367,6 +442,7 @@ export function fillDemo() {
     const off = gap(s);
     rows.push({
       t: base + s,
+      ts: nowTs - (DEMO_SECONDS - 1 - s) * 1000,
       emotion: off ? null : emotion,
       valence: off ? null : r2(v),
       arousal: off ? null : r2(a),
@@ -399,7 +475,7 @@ export function fillDemo() {
   for (const [s, type, data] of demoEvents) {
     const row = rows[s];
     const ev = {
-      id: nextEventId++, t: base + s, type, data, weather: row.weather,
+      id: nextEventId++, t: base + s, ts: row.ts, type, data, weather: row.weather,
       v: row.valence, a: row.arousal, demo: true, loop: null,
     };
     row.events.push(ev);
@@ -508,11 +584,11 @@ const journalPlugin = {
     const extra = chart.$mw;
     if (!extra) return;
     const { ctx, chartArea: area, scales: { x, y } } = chart;
-    const iconY = y.getPixelForValue(0.9);
     ctx.save();
-    for (const ev of extra.events) {
+    for (const { ev, lane } of extra.events) {
       const px = x.getPixelForValue(ev.t);
       if (px < area.left || px > area.right) continue;
+      const iconY = y.getPixelForValue(ICON_TOP_V - lane * LANE_STEP_V);
       ctx.strokeStyle = withAlpha('#5a6b80', 0.7);
       ctx.setLineDash([4, 4]);
       ctx.lineWidth = 1;
@@ -530,8 +606,8 @@ const journalPlugin = {
   },
 };
 
-function eventTooltip(ev) {
-  const lines = [`${EVENT_ICONS[ev.type] || ''} ${EVENT_NAMES[ev.type]}${ev.demo ? ' (데모)' : ''}`];
+function eventLines(ev) {
+  const lines = [`${EVENT_ICONS[ev.type] || ''} ${EVENT_NAMES[ev.type]}${ev.demo ? ' (데모)' : ''} · ${fmtTimeOfDay(ev.ts)}`];
   const d = ev.data;
   if (ev.type === EVENT.INCONGRUENCE) lines.push(`유형: ${INCONGRUENCE_NAMES[d.type] || d.type || '—'}`);
   if (ev.type === EVENT.CHAT) lines.push(`글 감정: ${d.textEmotion ?? '—'} (V ${fmtSigned(d.textV)})`);
@@ -539,6 +615,15 @@ function eventTooltip(ev) {
   lines.push(`날씨: ${WEATHER_NAMES[ev.weather] ?? '—'}`);
   lines.push(`표정 V ${fmtSigned(ev.v)} · A ${fmtSigned(ev.a)}`);
   return lines;
+}
+// 마커 하나에 마우스를 올리면, 같은 자리에 겹친 이벤트(group)를 모두 보여 준다
+function eventTooltip(point) {
+  const out = [];
+  point.group.forEach((ev, i) => {
+    if (i > 0) out.push('');
+    out.push(...eventLines(ev));
+  });
+  return out;
 }
 
 function ensureCharts() {
@@ -561,7 +646,7 @@ function ensureCharts() {
       normalized: true,
       interaction: { mode: 'nearest', intersect: false, axis: 'xy' },
       scales: {
-        x: { type: 'linear', ticks: { maxTicksLimit: 8, callback: (v) => fmtClock(v) }, grid: { display: false } },
+        x: { type: 'linear', ticks: { maxTicksLimit: 7, callback: (v) => { const ts = tsAtT(v); return ts ? fmtTimeOfDay(ts) : fmtClock(v); } }, grid: { display: false } },
         y: {
           min: -1, max: 1,
           ticks: { stepSize: 0.5 },
@@ -575,8 +660,15 @@ function ensureCharts() {
         legend: { labels: { filter: (item) => item.datasetIndex < 2, usePointStyle: true, pointStyle: 'line' } },
         tooltip: {
           callbacks: {
-            title: (items) => (items.length ? fmtClock(items[0].parsed.x) : ''),
-            label: (c) => (c.datasetIndex === 2 ? eventTooltip(c.raw.ev) : `${c.dataset.label} ${fmtSigned(c.parsed.y)}`),
+            title: (items) => {
+              if (!items.length) return '';
+              const it = items[0];
+              const isEvent = it.datasetIndex === 2;
+              const t = isEvent ? it.raw.ev.t : it.parsed.x;
+              const ts = isEvent ? it.raw.ev.ts : tsAtT(t);
+              return `${ts ? fmtTimeOfDay(ts) : '—'} (경과 ${fmtClock(t)})`;
+            },
+            label: (c) => (c.datasetIndex === 2 ? eventTooltip(c.raw) : `${c.dataset.label} ${fmtSigned(c.parsed.y)}`),
           },
         },
       },
@@ -618,10 +710,22 @@ function updateCharts(rows, viewEvents, summary) {
   const xMax = Math.max(xMin + 10, last);
   const marks = viewEvents.filter((e) => EVENT_ICONS[e.type]);
 
-  lineChart.$mw = { bands: buildBands(rows), demoSpans: buildDemoSpans(rows), events: marks, ink };
+  // 가까운 이벤트끼리 겹치지 않게 줄(lane)을 나눈다: 1초 안에 같이 기록되는 대화·불일치가 대표적
+  const areaW = Math.max(200, (lineChart.chartArea ? lineChart.chartArea.width : (lineChart.width || 0) - 60));
+  const gapSec = ((xMax - xMin) * ICON_GAP_PX) / areaW;
+  const sorted = marks.slice().sort((p, q) => p.t - q.t || p.id - q.id);
+  const laneLast = [];
+  const placed = sorted.map((ev) => {
+    let lane = laneLast.findIndex((lastT) => ev.t - lastT >= gapSec);
+    if (lane === -1) lane = laneLast.length < MAX_LANES ? laneLast.length : MAX_LANES - 1;
+    laneLast[lane] = ev.t;
+    return { ev, lane, group: sorted.filter((o) => Math.abs(o.t - ev.t) < gapSec || o === ev) };
+  });
+
+  lineChart.$mw = { bands: buildBands(rows), demoSpans: buildDemoSpans(rows), events: placed, ink };
   lineChart.data.datasets[0].data = buildSeries(rows, 'valence');
   lineChart.data.datasets[1].data = buildSeries(rows, 'arousal');
-  lineChart.data.datasets[2].data = marks.map((ev) => ({ x: ev.t, y: 0.9, ev }));
+  lineChart.data.datasets[2].data = placed.map(({ ev, lane, group }) => ({ x: ev.t, y: ICON_TOP_V - lane * LANE_STEP_V, ev, group }));
   const o = lineChart.options;
   o.color = ink;
   o.scales.x.min = xMin;
@@ -640,6 +744,7 @@ function updateCharts(rows, viewEvents, summary) {
 
 function renderSummary(s) {
   $('sum-span').textContent = s.span ? fmtDuration(s.span) : '—';
+  $('sum-span-note').textContent = s.startTs ? `시작 ${fmtDateTime(s.startTs)}\n종료 ${fmtDateTime(s.endTs)}` : '아직 기록이 없어요.';
   $('sum-va').textContent = s.avgV === null ? '—' : `쾌 ${fmtSigned(s.avgV)} · 각성 ${fmtSigned(s.avgA)}`;
   $('sum-va-note').textContent = s.totalValid ? `표정이 기록된 ${fmtDuration(s.totalValid)} 동안의 평균이에요.` : '표정 기록이 아직 없어요.';
   $('sum-weather').textContent = s.topWeather ? WEATHER_NAMES[s.topWeather] : '—';
@@ -654,8 +759,8 @@ function renderSummary(s) {
 }
 
 function reactionName(ev) {
-  if (ev.type === EVENT.REPLY) return `대화 · ${PERSONAS[ev.data.persona]?.name ?? '구름이'}`;
-  return `도구 · ${ev.data.name ?? '이름 없음'}`;
+  if (ev.type === EVENT.REPLY) return `${EVENT_ICONS.chat} 구름이 대화`;
+  return `${EVENT_ICONS.tool} ${ev.data.name ?? '이름 없음'}`;
 }
 
 function renderEffects() {
@@ -677,6 +782,7 @@ function renderEffects() {
     cells.forEach((text, i) => {
       const td = document.createElement('td');
       td.textContent = text;
+      if (i === 1 && ev.type === EVENT.REPLY) td.title = `페르소나: ${PERSONAS[ev.data.persona]?.name ?? '알 수 없음'}`;
       if (i === 5 && verdict) td.className = `effect-${verdict}`;
       tr.append(td);
     });
@@ -694,6 +800,8 @@ export function renderJournal() {
   const viewEvents = events.filter((e) => e.t >= from);
   const summary = summarize();
   renderSummary(summary);
+  const cnt = (type) => viewEvents.filter((e) => e.type === type).length;
+  $('journal-legend').textContent = `${EVENT_ICONS.incongruence} ${cnt(EVENT.INCONGRUENCE)} · ${EVENT_ICONS.chat} ${cnt(EVENT.CHAT)} · ${EVENT_ICONS.tool} ${cnt(EVENT.TOOL)} · 배경색 = 날씨`;
   updateCharts(rows, viewEvents, summary);
   renderEffects();
   document.querySelectorAll('#journal-range [data-range]').forEach((b) => {

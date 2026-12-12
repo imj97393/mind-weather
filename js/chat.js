@@ -329,25 +329,224 @@ export async function sendChat(userText) {
   }
 }
 
-/* ---------- 연결 테스트 (개발용): 성공/실패 이유만 돌려준다. 키·응답 본문은 돌려주지 않는다 ---------- */
-export async function testConnection() {
-  const apiKey = loadApiKey();
-  if (!apiKey) return { ok: false, message: '저장된 키가 없어요. 위쪽 칸에 키를 붙여 넣고 저장해 주세요.' };
+/* ---------- 연결 진단 (개발용) ----------
+   4단계: ① 도달(가벼운 GET, 8초) → ② 키 → ③ 모델 → ④ 생성(아주 짧은 요청, 12초). 단계마다 결과와 걸린 시간을 돌려준다.
+   키는 요청 헤더(x-goog-api-key)로만 쓰고, 결과 문구·콘솔 어디에도 넣지 않는다. 서버가 돌려준 오류 문장도 보여 주지 않고 상태 코드와 status 이름만 쓴다. */
+export const DIAG_REACH_MS = 8000;
+export const DIAG_GENERATE_MS = 12000;
+const API_HOST_ROOT = 'https://generativelanguage.googleapis.com/';
+
+// 요청 한 번. 응답이 오면(4xx·5xx 포함) reached: true. 안 오면 시간 초과(timeout)와 연결 실패(network)를 error.name으로 나눈다.
+async function probe(url, init, timeoutMs) {
+  const t0 = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const ms = () => Math.round(performance.now() - t0);
   try {
-    const { model } = await callGemini(
-      apiKey,
-      '연결 확인용 요청이다. "확인"이라고만 답한다.',
-      [{ role: 'user', parts: [{ text: '연결 확인' }] }],
-    );
-    return {
-      ok: true,
-      message: model === GEMINI_MODEL
-        ? `연결 성공: ${model} 모델이 응답했어요.`
-        : `연결 성공: 기본 모델(${GEMINI_MODEL})은 응답이 없어 예비 모델(${model})이 응답했어요.`,
-    };
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    let body = null;
+    try { body = await res.json(); } catch { /* JSON이 아닐 수 있다 */ }
+    return { reached: true, status: res.status, body, ms: ms() };
   } catch (err) {
-    return { ok: false, message: `연결 실패: ${err instanceof ChatError ? err.message : '알 수 없는 오류예요.'}` };
+    const name = err?.name ?? 'Error';
+    return { reached: false, kind: name === 'AbortError' ? 'timeout' : 'network', errName: name, ms: ms() };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+// 브라우저는 CORS 차단과 네트워크 단절을 같은 오류(TypeError)로 보여 준다. 헤더 없는 no-cors 요청은 CORS와 상관없이
+// 서버에 닿기만 하면 성공하므로, 이 요청이 되는지로 둘을 나눈다. (키·본문 없음, 응답 내용은 읽을 수 없는 opaque)
+async function canReachHost(timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    await fetch(API_HOST_ROOT, { mode: 'no-cors', signal: controller.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const sec = (ms) => `${(ms / 1000).toFixed(1)}초`;
+const errStatus = (r) => (r.body?.error?.status ? `, ${r.body.error.status}` : '');
+
+function keyProblemText(r) {
+  if (r.status === 400) return `키가 올바르지 않아요 (HTTP 400${errStatus(r)}). 붙여 넣을 때 글자가 빠졌거나 다른 값이 들어갔을 수 있어요.`;
+  if (r.status === 401) return `키를 확인할 수 없어요 (HTTP 401${errStatus(r)}). 키 문제예요.`;
+  return `키가 거부됐어요 (HTTP 403${errStatus(r)}). 키 문제예요. 만료됐거나, 사용 제한(HTTP 리퍼러·IP)에 걸렸거나, 이 API가 꺼진 프로젝트의 키일 수 있어요.`;
+}
+
+function pickFlashCandidates(models) {
+  return models
+    .filter((m) => /flash/i.test(m.name) && (m.supportedGenerationMethods ?? []).includes('generateContent'))
+    .map((m) => m.name.replace(/^models\//, ''))
+    .filter((n) => !/image|tts|live|audio|embed|robotics|computer/i.test(n))
+    .sort().reverse().slice(0, 5);
+}
+
+async function listFlashCandidates(headers, timeoutMs) {
+  const found = [];
+  let url = `${API_BASE}?pageSize=100`;
+  for (let page = 0; page < 3 && url; page += 1) {
+    const r = await probe(url, { headers }, timeoutMs);
+    if (!r.reached || r.status !== 200) break;
+    found.push(...(r.body?.models ?? []));
+    const next = r.body?.nextPageToken;
+    url = next ? `${API_BASE}?pageSize=100&pageToken=${encodeURIComponent(next)}` : null;
+  }
+  return pickFlashCandidates(found);
+}
+
+const NEXT_NETWORK = [
+  '휴대폰 핫스팟으로 연결해서 다시 해 보세요. 되면 지금 네트워크(학교·회사·공유기)가 막고 있는 거예요.',
+  'VPN·프록시와 보안(방화벽·백신) 프로그램을 잠시 끄고 다시 해 보세요.',
+  'DNS를 8.8.8.8(구글) 또는 1.1.1.1로 바꾸거나, 브라우저 설정의 "보안 DNS"를 바꿔 보세요. 시크릿 창이나 다른 브라우저로도 해 보세요.',
+];
+const NEXT_KEY = [
+  'Google AI Studio에서 키를 새로 만들어 위쪽 칸에 다시 붙여 넣고 저장하세요(앞뒤 공백 없이).',
+  '키에 사용 제한(HTTP 리퍼러·IP)이 걸려 있으면 풀거나 이 사이트 주소를 허용하세요.',
+];
+const NEXT_MODEL = [
+  '아래 후보 이름 중 하나로 js/chat.js 맨 위의 GEMINI_MODEL·FALLBACK_MODEL 상수를 바꾸세요(두 상수만 고치면 돼요).',
+  '공식 모델 문서에서 현재 이름을 한 번 더 확인하세요.',
+];
+const NEXT_GENERATE = [
+  '1분쯤 기다렸다가 다시 눌러 보세요(한도·서버 혼잡은 금방 풀려요).',
+  '계속 느리거나 끊기면 핫스팟으로 네트워크를 바꿔 보세요.',
+];
+
+/* 반환: { ok, summary, steps: [{ id, name, status: 'run'|'ok'|'warn'|'fail'|'skip', detail, ms }], nextSteps }
+   onUpdate(steps)는 단계가 바뀔 때마다 불린다(진행 상황을 화면에 바로 그리려고) */
+export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH_MS, generateMs = DIAG_GENERATE_MS } = {}) {
+  const steps = [
+    { id: 'reach', name: '① 도달 확인', status: 'run', detail: '구글 서버에 닿는지 확인하는 중…', ms: null },
+    { id: 'key', name: '② 키 확인', status: 'skip', detail: '', ms: null },
+    { id: 'model', name: '③ 모델 확인', status: 'skip', detail: '', ms: null },
+    { id: 'generate', name: '④ 생성 확인', status: 'skip', detail: '', ms: null },
+  ];
+  const [reach, key, model, gen] = steps;
+  const set = (step, status, detail, ms = null) => { Object.assign(step, { status, detail, ms }); onUpdate(steps); };
+  const finish = (summary, nextSteps) => ({ ok: steps.every((x) => x.status === 'ok' || x.status === 'warn'), summary, steps, nextSteps });
+  const skipRest = (from, why) => steps.slice(from).forEach((x) => { if (x.status !== 'ok') { x.status = 'skip'; x.detail = why; } });
+
+  const apiKey = loadApiKey();
+  if (!apiKey) {
+    set(reach, 'fail', '저장된 키가 없어요. 위쪽 칸에 키를 붙여 넣고 저장해 주세요.');
+    skipRest(1, '키가 없어 건너뛰었어요.');
+    onUpdate(steps);
+    return finish('연결 테스트를 할 수 없어요: 키가 없어요.', NEXT_KEY.slice(0, 1));
+  }
+  const headers = { 'x-goog-api-key': apiKey };
+  onUpdate(steps);
+
+  /* ① 도달 + ② 키: 같은 요청(모델 목록 1개)의 결과를 둘로 나눠 읽는다 */
+  const r1 = await probe(`${API_BASE}?pageSize=1`, { headers }, reachMs);
+  if (!r1.reached) {
+    if (r1.kind === 'timeout') {
+      set(reach, 'fail', `${sec(reachMs)} 안에 응답이 없었어요 (시간 초과). 연결은 시작됐지만 중간에서 막히거나 아주 느린 상태예요. 방화벽·보안 프로그램·불안정한 Wi-Fi일 수 있어요.`, r1.ms);
+    } else {
+      const hostOk = await canReachHost(reachMs);
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const why = offline
+        ? '브라우저가 "오프라인"이라고 알려요. 인터넷 연결부터 확인해 주세요.'
+        : hostOk
+          ? '서버 주소에는 닿는데 요청이 브라우저에서 막혔어요(CORS·확장 프로그램·보안 프로그램이 요청을 가로챘을 수 있어요). F12 → Console에 "CORS policy"가 보이는지 확인해 보세요.'
+          : '구글 서버에 닿지 않아요(네트워크·VPN·DNS·보안 프로그램 가능성).';
+      set(reach, 'fail', `${why} [브라우저 오류 종류: ${r1.errName}]`, r1.ms);
+    }
+    skipRest(1, '서버에 닿지 않아 건너뛰었어요.');
+    onUpdate(steps);
+    return finish('구글 서버에 연결하지 못했어요.', NEXT_NETWORK);
+  }
+  set(reach, 'ok', `구글 서버에 닿았어요 (HTTP ${r1.status}).`, r1.ms);
+
+  if ([400, 401, 403].includes(r1.status)) {
+    set(key, 'fail', keyProblemText(r1), r1.ms);
+    skipRest(2, '키 문제를 먼저 해결해 주세요.');
+    onUpdate(steps);
+    return finish('키 문제로 보여요.', NEXT_KEY);
+  }
+  if (r1.status === 200) set(key, 'ok', '키가 받아들여졌어요.', r1.ms);
+  else if (r1.status === 429) set(key, 'warn', '키는 맞는데 요청 한도에 걸렸어요(HTTP 429). 잠시 뒤 다시 해 보세요.', r1.ms);
+  else set(key, 'warn', `키 확인이 분명하지 않아요 (HTTP ${r1.status}${errStatus(r1)}). 서버가 바쁘거나 일시적인 문제일 수 있어요.`, r1.ms);
+
+  /* ③ 모델: 이름으로 하나씩 조회해서 generateContent 지원 여부까지 본다 */
+  set(model, 'run', '모델 이름을 확인하는 중…');
+  const names = [...new Set([GEMINI_MODEL, FALLBACK_MODEL].filter(Boolean))];
+  const found = [];
+  const t3 = performance.now();
+  for (const name of names) {
+    const r = await probe(`${API_BASE}/${name}`, { headers }, reachMs);
+    let verdict;
+    if (!r.reached) verdict = { name, state: 'unknown', text: `확인하지 못했어요(${r.kind === 'timeout' ? '시간 초과' : '연결 오류'}).` };
+    else if (r.status === 200) {
+      const okGen = (r.body?.supportedGenerationMethods ?? []).includes('generateContent');
+      verdict = okGen ? { name, state: 'ok', text: '있고 generateContent를 지원해요.' } : { name, state: 'bad', text: '있지만 generateContent를 지원하지 않아요.' };
+    } else if (r.status === 404) verdict = { name, state: 'bad', text: '목록에 없어요(404).' };
+    else verdict = { name, state: 'unknown', text: `확인하지 못했어요 (HTTP ${r.status}).` };
+    found.push(verdict);
+  }
+  const label = (v, i) => `${i === 0 ? '기본' : '예비'} ${v.name}: ${v.text}`;
+  const primary = found[0];
+  const fallback = found[1];
+  const anyBad = found.some((v) => v.state === 'bad');
+  let candidates = [];
+  if (anyBad) candidates = await listFlashCandidates(headers, reachMs);
+  const candText = candidates.length ? `\n지원하는 Flash 계열 후보: ${candidates.join(', ')}` : (anyBad ? '\n지원하는 Flash 계열 후보를 목록에서 찾지 못했어요.' : '');
+  const modelMs = Math.round(performance.now() - t3);
+  const detail3 = found.map(label).join('\n') + candText;
+  if (primary.state === 'ok') set(model, anyBad ? 'warn' : 'ok', detail3, modelMs);
+  else if (primary.state === 'bad' && fallback?.state === 'ok') set(model, 'warn', `${detail3}\n기본 모델이 없어 예비 모델로만 답할 수 있어요.`, modelMs);
+  else if (primary.state === 'bad') set(model, 'fail', detail3, modelMs);
+  else set(model, 'warn', detail3, modelMs);
+
+  let useModel = null;
+  if (primary.state !== 'bad') useModel = primary.name;
+  else if (fallback?.state === 'ok' || fallback?.state === 'unknown') useModel = fallback.name;
+  if (!useModel) {
+    set(gen, 'skip', '쓸 수 있는 모델이 없어 건너뛰었어요.');
+    return finish('모델 이름이 맞지 않아요.', NEXT_MODEL);
+  }
+
+  /* ④ 생성: 토큰 16개, 생각 최소 */
+  set(gen, 'run', `${useModel}에 짧은 요청을 보내는 중…`);
+  const send = (withThinking) => probe(`${API_BASE}/${useModel}:generateContent`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: '안녕' }] }],
+      generationConfig: { maxOutputTokens: 16, ...(withThinking ? { thinkingConfig: { thinkingLevel: 'MINIMAL' } } : {}) },
+    }),
+  }, generateMs);
+  const t4 = performance.now();
+  let r4 = await send(true);
+  if (r4.reached && r4.status === 400 && /thinking/i.test(String(r4.body?.error?.message ?? ''))) r4 = await send(false); // 이 모델이 생각 설정을 받지 않으면 빼고 한 번 더
+  const genMs = Math.round(performance.now() - t4);
+
+  if (!r4.reached) {
+    set(gen, 'fail', r4.kind === 'timeout'
+      ? `${sec(generateMs)} 넘게 응답이 없었어요 (시간 초과). 서버가 느리거나 네트워크가 불안정해요.`
+      : `요청 도중 연결이 끊겼어요 [브라우저 오류 종류: ${r4.errName}]. 도달 확인은 통과했으니 네트워크가 불안정하거나 보안 프로그램이 끊었을 수 있어요.`, genMs);
+    return finish('글을 만드는 단계에서 막혔어요.', NEXT_GENERATE);
+  }
+  if (r4.status === 200) {
+    const hasText = (r4.body?.candidates?.[0]?.content?.parts ?? []).some((x) => typeof x.text === 'string' && x.text.trim());
+    set(gen, 'ok', `${useModel}이(가) 응답했어요.${hasText ? '' : ' (토큰을 16개로 제한해서 본문은 비었지만 생성은 됐어요.)'}${useModel === GEMINI_MODEL ? '' : ' 기본 모델이 아니라 예비 모델이에요.'}`, genMs);
+    return finish(useModel === GEMINI_MODEL ? '연결 성공: 4단계를 모두 통과했어요.' : '연결은 되지만 기본 모델이 아니라 예비 모델로 답하는 상태예요.', []);
+  }
+  const g = r4.status;
+  if ([401, 403].includes(g) || (g === 400 && /API[_ ]?key/i.test(JSON.stringify(r4.body?.error ?? '')))) {
+    set(gen, 'fail', keyProblemText(r4), genMs);
+    return finish('키 문제로 보여요.', NEXT_KEY);
+  }
+  if (g === 404) { set(gen, 'fail', `모델을 찾지 못했어요 (HTTP 404). ${useModel} 이름을 확인해 주세요.`, genMs); return finish('모델 이름이 맞지 않아요.', NEXT_MODEL); }
+  if (g === 429) { set(gen, 'fail', '요청 한도에 걸렸어요 (HTTP 429). 키와 모델은 정상이에요.', genMs); return finish('요청 한도에 걸렸어요.', NEXT_GENERATE); }
+  if (g >= 500) { set(gen, 'fail', `Gemini 서버가 바빠요 (HTTP ${g}${errStatus(r4)}).`, genMs); return finish('Gemini 서버가 바빠요.', NEXT_GENERATE); }
+  set(gen, 'fail', `요청이 받아들여지지 않았어요 (HTTP ${g}${errStatus(r4)}).`, genMs);
+  return finish('글을 만드는 단계에서 막혔어요.', NEXT_GENERATE);
 }
 
 export function personaName(key) {
