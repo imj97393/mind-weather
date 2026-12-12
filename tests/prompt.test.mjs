@@ -23,12 +23,21 @@ test('System Prompt 규칙 7번: 음성 정보를 말하지 않는다', () => {
   assert.deepEqual(buildSystemPrompt().split('\n').filter((l) => l.startsWith('7. ')), [RULE7]);
 });
 
-// 오프라인 답변 풀을 포함해 화면에 나갈 수 있는 문장. persona.js는 금지 규칙 자체에 이 단어가 있어 뺀다
+// 오프라인 답변 풀을 포함해 화면에 나갈 수 있는 문장. 금지 규칙 문장 자체에는 이 단어가 있어 검사에서 뺀다
 test('오프라인 답변·화면 문구에 "목소리/음성/어조/억양"이 없다', () => {
   const root = new URL('../', import.meta.url);
-  const files = ['index.html', ...fs.readdirSync(new URL('js/', root)).filter((f) => f !== 'persona.js').map((f) => `js/${f}`)];
+  const files = ['index.html', ...fs.readdirSync(new URL('js/', root)).map((f) => `js/${f}`)];
   for (const f of files) {
-    const code = fs.readFileSync(new URL(f, root), 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\/\*|<!--)/.test(l)).join('\n');
+    const code = fs.readFileSync(new URL(f, root), 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\/\*|<!--)/.test(l) && !l.includes('이 앱이 받지 않는 정보는 말하지 마')).join('\n');
     assert.doesNotMatch(code, /목소리|음성|어조|억양/, f);
   }
+});
+
+// 마음 이름 붙이기 정리와 응원 한마디는 System Prompt가 따로 있다
+test('마음 이름 붙이기·응원 한마디 프롬프트에도 같은 음성 규칙이 있다', async () => {
+  const { SUMMARY_PROMPT } = await import('../js/dictionary.js');
+  const { CHEER_PROMPT } = await import('../js/toolpicks.js');
+  const sentence = RULE7.replace(/^7\. /, '');
+  assert.ok(SUMMARY_PROMPT.split('\n').includes(`6. ${sentence}`));
+  assert.ok(CHEER_PROMPT.split('\n').includes(`5. ${sentence}`));
 });
