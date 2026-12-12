@@ -1,4 +1,4 @@
-// 마음 이름 붙이기 (PLAN 5.1, 8단계) — 마음 쉼터 탭의 카드
+// 마음 이름 붙이기 (PLAN 5.1, 8단계) — 감정 사전 탭의 카드
 // 흐름: 시작 안내 → ① 감정 고르기 → ② 상황 떠올리기 → ③ 생각과 감정 연결 → 구름이 정리 카드
 // 아이디어 출처: "감정에 이름을 붙이면 거리 두기에 도움이 된다"는 생각과 3단계 흐름만 참고했다. 단어·정의는 사용자가 직접 썼다.
 // 개인정보: 사용자가 쓴 글(상황·생각)은 이 모듈의 변수에만 있고 어디에도 저장하지 않는다. 카드를 닫으면 지운다.
@@ -8,12 +8,13 @@ import { state } from './state.js';
 import { EMOTION_WORDS, WORDS_BY_NAME, QUADRANTS } from './emotionwords.js';
 import { snapshotFace } from './textemotion.js';
 import { recordEvent, EVENT, loopVerdict } from './timeline.js';
-import { requestGeminiOnce, isOfflineForced, loadApiKey, hasCrisisSignal, CRISIS_MESSAGE } from './chat.js';
+import { requestGeminiOnce, isOfflineForced, loadApiKey } from './chat.js';
+import { hasCrisisSignal, CRISIS_MESSAGE } from './crisis.js';
 
 /* ==================== 설정 상수 ==================== */
 export const TOOL_NAME = '마음 이름 붙이기';
 export const MAX_WORDS = 6;
-const SUMMARY_TIMEOUT_MS = 10000;  // Gemini 요약 대기 10초
+const SUMMARY_TIMEOUT_MS = 20000;  // Gemini 요약 대기 20초 (8단계 보정: 10초 → 20초)
 const TEXT_MAX = 300;              // 상황·생각 글 최대 글자 수
 const FACE_TYPE_V = 0.3;           // 표정이 밝음/잔잔함/무거움인지 나누는 문턱 (불일치 유형 INCONGRUENCE_TYPE_V와 같은 값)
 const AROUSAL_GAP = 0.5;           // 고른 감정과 표정의 각성 차이가 이만큼이면 한 줄 덧붙임
@@ -366,6 +367,47 @@ function svgEl(tag, attrs) {
   return el;
 }
 
+/* ---------- 작은 지도의 단어 마커(◇)와 라벨 (감정 단어 둘러보기도 같이 쓴다) ----------
+   라벨은 마커 오른쪽에 흰 반투명 배경으로 두고, 원 밖으로 나가면 왼쪽으로 옮긴다. 라벨끼리 겹치면 아래로 비킨다.
+   라벨이 사분면 이름(햇살·산들바람·비·폭풍)과 겹치면 그 사분면 이름을 옅게(is-dim) 한다. 글자 폭은 글자 수로 어림한다. */
+const LABEL_FONT = 7.5;
+const QUAD_FONT = 11;
+const QUAD_TEXT = { sunny: [150, 58, '햇살'], breeze: [150, 150, '산들바람'], rain: [50, 150, '비'], storm: [50, 58, '폭풍'] };
+const overlaps = (p, q) => p.x1 < q.x2 && q.x1 < p.x2 && p.y1 < q.y2 && q.y1 < p.y2;
+function quadBox([x, y, text]) {
+  const w = text.length * QUAD_FONT;
+  return { x1: x - w / 2 - 2, x2: x + w / 2 + 2, y1: y - QUAD_FONT, y2: y + 3 };
+}
+
+// group: 마커를 넣을 <g>, names: 단어 이름들, quadPrefix: 사분면 이름 <text>의 id 앞부분(예: 'label-qt-')
+// 반환: 옅게 만든 사분면 키 목록 (테스트용)
+export function drawWordMarkers(group, names, quadPrefix) {
+  const placed = [];
+  const dim = new Set();
+  const nodes = names.map((n) => {
+    const w = WORDS_BY_NAME[n];
+    const p = toMap(w.valence, w.arousal);
+    const width = n.length * LABEL_FONT + 4;
+    const h = LABEL_FONT + 4;
+    const lx = p.x + 6 + width > 196 ? p.x - 6 - width : p.x + 6;
+    let ly = p.y - h / 2;
+    for (let k = 0; k < 4 && placed.some((b) => overlaps(b, { x1: lx, x2: lx + width, y1: ly, y2: ly + h })); k += 1) ly += h + 1;
+    const box = { x1: lx, x2: lx + width, y1: ly, y2: ly + h };
+    placed.push(box);
+    for (const [q, t] of Object.entries(QUAD_TEXT)) if (overlaps(box, quadBox(t))) dim.add(q);
+    const g = svgEl('g', { class: 'label-map-word' });
+    g.append(svgEl('rect', { class: 'label-map-word-mark', x: -3.5, y: -3.5, width: 7, height: 7, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(45)` }));
+    g.append(svgEl('rect', { class: 'label-map-word-bg', x: lx.toFixed(1), y: ly.toFixed(1), width: width.toFixed(1), height: h, rx: 2 }));
+    const t = svgEl('text', { x: (lx + 2).toFixed(1), y: (ly + h - 3).toFixed(1) });
+    t.textContent = n;
+    g.append(t);
+    return g;
+  });
+  group.replaceChildren(...nodes);
+  for (const q of Object.keys(QUAD_TEXT)) document.getElementById(`${quadPrefix}${q}`)?.classList.toggle('is-dim', dim.has(q));
+  return [...dim];
+}
+
 function renderSteps() {
   document.querySelectorAll('#label-steps [data-step]').forEach((li) => {
     const n = Number(li.dataset.step);
@@ -437,17 +479,7 @@ function renderChips() {
 }
 
 function renderMap() {
-  const dots = $('label-map-words');
-  dots.replaceChildren(...flow.words.map((n) => {
-    const w = WORDS_BY_NAME[n];
-    const p = toMap(w.valence, w.arousal);
-    const g = svgEl('g', { class: 'label-map-word', transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})` });
-    g.append(svgEl('rect', { x: -3.5, y: -3.5, width: 7, height: 7, transform: 'rotate(45)' }));
-    const t = svgEl('text', { x: 6, y: 3 });
-    t.textContent = n;
-    g.append(t);
-    return g;
-  }));
+  drawWordMarkers($('label-map-words'), flow.words, 'label-qt-');
   const avg = averageVA(flow.words);
   const avgEl = $('label-map-avg');
   const faceEl = $('label-map-face');

@@ -8,10 +8,10 @@ import {
 } from './emotion.js';
 import {
   loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE, testConnection,
-  getApiErrors, clearApiErrors,
+  getApiErrors, clearApiErrors, getCallStats,
 } from './chat.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
-import { analyzeMessage, textArousal, FACE_WINDOW_MS } from './textemotion.js';
+import { analyzeMessage, applyReplyTextEmotion, textArousal, FACE_WINDOW_MS } from './textemotion.js';
 import { choosePersona } from './persona.js';
 import { recordEvent, EVENT, showJournal, resetJournal } from './timeline.js';
 import { focusAffectLabel } from './affectlabel.js';
@@ -367,6 +367,7 @@ function put(key, value, apply) {
 }
 
 function renderTick() {
+  put('callStats', JSON.stringify(getCallStats()), renderCallStats); // 호출 수가 바뀔 때만 다시 그린다
   renderCamera();
   renderEmotion();
   renderMap();
@@ -677,9 +678,9 @@ function initIncongruenceDev() {
    화면만 다룬다. 프롬프트·API 호출은 chat.js / persona.js. API 키는 여기서 읽거나 보여 주지 않는다. */
 const TOOL_NAMES = { breathing: '호흡 가이드', affectLabel: '마음 이름 붙이기', music: '음악 분위기', cheer: '응원 문구' };
 
-// 마음 쉼터의 "마음 이름 붙이기" 카드 열기 (구름이 제안 버튼, 날씨 카드 바로가기)
+// 감정 사전의 "마음 이름 붙이기" 카드 열기 (구름이 제안 버튼, 날씨 카드 바로가기)
 export function openAffectLabel() {
-  setMode('tools');
+  setMode('dictionary');
   focusAffectLabel();
 }
 let chatBusy = false;
@@ -703,6 +704,8 @@ function initChat() {
   $('conn-test').addEventListener('click', async () => {
     const btn = $('conn-test');
     const out = $('conn-result');
+    if (Date.now() < connLockedUntil) return;
+    connLockedUntil = Date.now() + CONN_TEST_LOCK_MS; // 한 번 누르면 15초 동안 다시 누를 수 없다(한도 보호)
     btn.disabled = true;
     $('conn-next').hidden = true;
     $('conn-ask').hidden = true;
@@ -714,11 +717,12 @@ function initChat() {
     list.replaceChildren(...res.nextSteps.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
     $('conn-next').hidden = res.nextSteps.length === 0;
     renderApiErrors();
+    renderCallStats();
     if (res.suggestion) { // 상수는 자동으로 바꾸지 않는다. 바꿀지 사람에게 묻기만 한다
       $('conn-ask').textContent = `이 모델이 지금 더 빠르게 응답해요: ${res.suggestion.model}\njs/chat.js의 GEMINI_MODEL 상수를 "${res.suggestion.model}"로 바꿀까요? 자동으로 바꾸지 않아요. 바꾸려면 Claude Code에 알려 주세요.`;
       $('conn-ask').hidden = false;
     }
-    btn.disabled = false;
+    lockConnButton();
   });
 }
 
@@ -738,6 +742,35 @@ function renderApiErrors() {
     li.append(head, document.createTextNode(`\n${lines.join('\n')}`));
     return li;
   }));
+}
+
+// 연결 테스트 잠금: 누른 뒤 15초 동안은 다시 누를 수 없다. 남은 시간을 버튼에 보여 준다
+const CONN_TEST_LOCK_MS = 15000;
+let connLockedUntil = 0;
+let connLockTimer = 0;
+function lockConnButton() {
+  const btn = $('conn-test');
+  clearInterval(connLockTimer);
+  const paint = () => {
+    const left = Math.ceil((connLockedUntil - Date.now()) / 1000);
+    if (left > 0) {
+      btn.disabled = true;
+      btn.textContent = `연결 테스트 (${left}초 뒤 다시)`;
+    } else {
+      btn.disabled = false;
+      btn.textContent = '연결 테스트';
+      clearInterval(connLockTimer);
+    }
+  };
+  paint();
+  connLockTimer = setInterval(paint, 500);
+}
+
+// 이번 세션 Gemini 호출 수·429 횟수 (chat.js가 센다, 메모리에만)
+function renderCallStats() {
+  const c = getCallStats();
+  $('conn-stats').textContent = `이번 세션 Gemini 호출 ${c.total}회 (답변·요약 ${c.generate}회, 연결 진단 ${c.diagnose}회) · 429(한도) ${c.quota429}회`
+    + (c.lastMs === null ? '' : ` · 마지막 구름이 답변: 서버 응답 ${((c.lastFetchMs ?? 0) / 1000).toFixed(1)}초, 체감 ${(c.lastMs / 1000).toFixed(1)}초(3초 간격 대기·재시도 포함)`);
 }
 
 const CONN_ICONS = { run: '⏳', ok: '✅', warn: '⚠️', fail: '❌', skip: '⏭️' };
@@ -779,9 +812,11 @@ function scrollChat() {
   log.scrollTop = log.scrollHeight;
 }
 
+// 앞 요청이 끝날 때까지 보내기 버튼을 막고 "생각 중이에요"를 보여 준다 (chat.js가 요청 사이 3초 간격도 지킨다)
 function setChatBusy(on) {
   chatBusy = on;
   $('chat-send').disabled = on;
+  $('chat-send').textContent = on ? '생각 중…' : '보내기';
   $('chat-input').setAttribute('aria-busy', String(on));
 }
 
@@ -790,34 +825,42 @@ async function runChat(text) {
   setChatBusy(true);
   const typing = document.createElement('p');
   typing.className = 'chat-msg chat-msg--bot chat-typing';
-  typing.setAttribute('aria-label', '구름이가 답을 쓰는 중');
-  typing.innerHTML = '<span></span><span></span><span></span>';
+  typing.setAttribute('aria-label', '구름이가 생각 중이에요');
+  typing.innerHTML = '<span></span><span></span><span></span><em class="chat-typing-text">생각 중이에요</em>';
   $('chat-log').append(typing);
   scrollChat();
 
   try {
     // 전송하는 순간의 표정(직전 3초)과 글 감정으로 불일치를 판정한 뒤 답을 만든다
-    await analyzeMessage(text, renderTick); // 사전 결과로 바로 그리고, Gemini가 오면 다시 그린다
-    logChatEvents(); // 마음 일지: 글 내용은 빼고 글 감정·V, 불일치 유형만 남긴다
+    // 답변 전: 사전 방식으로 글 감정·불일치를 판정한다(인터넷 없이, Gemini 호출 없음)
+    const { face } = await analyzeMessage(text, renderTick);
     state.emotion.persona = choosePersona(); // 불일치면 깊은 공감형으로 배지도 바로 바꾼다
     renderTick();
-    const res = await sendChat(text);
+    const res = await sendChat(text); // Gemini 호출은 이것 1번 (답변 + 글 감정 JSON)
+    // 답변과 함께 온 Gemini 글 감정이 있으면 기록·화면을 덮어쓴다(형식이 틀리면 사전 결과 유지)
+    if (res.textEmotion) applyReplyTextEmotion(res.textEmotion, face);
+    logChatEvents(); // 마음 일지: 글 내용은 빼고 최종 글 감정·V, 불일치 유형만 남긴다
+    renderTick();
     typing.remove();
     if (res.notice) addMsg('notice', res.notice);
     const bot = addMsg('bot', res.reply);
     recordEvent(EVENT.REPLY, { persona: state.emotion.persona, mode: res.mode }); // 10초 뒤 전후 Δ가 채워진다
     if (res.suggestTool === 'affectLabel') {
-      // 제안 JSON은 chat.js에서 이미 떼어 냈다. 글자 대신 버튼만 보여 준다
+      // 제안 JSON은 chat.js에서 이미 떼어 냈다. 말풍선 바로 아래 별도 줄에 칩 모양 버튼으로 둔다
+      const row = document.createElement('div');
+      row.className = 'chat-tool-row';
       const go = document.createElement('button');
       go.type = 'button';
-      go.className = 'btn btn--ghost btn--small chat-tool-btn';
+      go.className = 'chat-tool-chip';
       go.textContent = '🏷️ 마음 이름 붙이기 해 볼까요?';
       go.addEventListener('click', openAffectLabel);
-      bot.append(go);
+      row.append(go);
+      bot.after(row);
+      scrollChat();
     } else if (res.suggestTool && TOOL_NAMES[res.suggestTool]) {
       const tag = document.createElement('span');
       tag.className = 'chat-tag';
-      tag.textContent = `추천 도구: ${TOOL_NAMES[res.suggestTool]} (마음 쉼터에서 준비 중)`;
+      tag.textContent = `추천 도구: ${TOOL_NAMES[res.suggestTool]} (감정 사전에서 준비 중)`;
       bot.append(tag);
     }
     if (res.crisis) addMsg('safety', CRISIS_MESSAGE);
@@ -828,6 +871,7 @@ async function runChat(text) {
     setChatBusy(false);
     renderSignals();
     renderApiErrors();
+    renderCallStats();
   }
 }
 

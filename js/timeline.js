@@ -60,7 +60,7 @@ const A_COLOR = '#3f7fd0';
 export const CSV_HEADERS = ['측정시각', '경과초', '감정', '쾌', '각성', '확신도', '날씨', '집중상태', '집중점수', '위험점수', '모드', '이벤트', '이벤트상세'];
 const CSV_WEATHER = { sunny: '햇살', breeze: '산들바람', rain: '비', storm: '폭풍', fog: '안개' };
 const CSV_FOCUS = { focused: '집중', drowsy: '졸림', away: '자리 비움', restless: '산만' };
-const CSV_MODE = { weather: '마음 날씨', focus: '집중 모드', tools: '마음 쉼터', timeline: '마음 일지' };
+const CSV_MODE = { weather: '마음 날씨', focus: '집중 모드', dictionary: '감정 사전', timeline: '마음 일지' };
 const CSV_SOURCE = { dict: '사전', gemini: 'Gemini', demo: '데모' };
 const CSV_BASELINE = { cameraStart: '카메라 시작', manual: '직접 다시 맞춤' };
 
@@ -449,7 +449,7 @@ export function fillDemo() {
       confidence: off ? null : r2(0.6 + rand() * 0.3),
       weather: off ? 'fog' : weather,
       focusState: null, focusScore: null, riskScore: null,
-      mode: s >= 210 && s < 233 ? 'tools' : 'weather',
+      mode: s >= 210 && s < 233 ? 'dictionary' : 'weather',
       event: null, events: [], demo: true,
     });
   }

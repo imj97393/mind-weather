@@ -2,6 +2,7 @@
 // state.emotion만 읽는다. 표정 영상·이미지·랜드마크는 여기서 다루지 않는다(숫자 변수와 사용자 글만 프롬프트에 들어간다).
 import { state } from './state.js';
 import { EMOTION_NAMES, WEATHER_NAMES, LOW_CONFIDENCE } from './emotion.js';
+import { TEXT_EMOTIONS, OCC_TYPES } from './textlex.js';
 
 /* ==================== 조정용 상수 ==================== */
 const TREND_WINDOW_MS = 30000;   // 추세를 보는 구간: 최근 30초
@@ -10,7 +11,7 @@ const TREND_MIN_SAMPLES = 10;    // 표본이 10개(약 10초)보다 적으면 "
 const TREND_DELTA = 0.15;        // 30초 동안 V가 이만큼 이상 바뀌면 오름/내림으로 본다(회귀 기울기 × 30초)
 const UNKNOWN = '알 수 없음';
 
-const MODE_NAMES = { weather: '마음 날씨', focus: '집중 모드', tools: '마음 쉼터', timeline: '마음 일지' };
+const MODE_NAMES = { weather: '마음 날씨', focus: '집중 모드', dictionary: '감정 사전', timeline: '마음 일지' };
 
 /* ---------- 마음 이름 붙이기 제안 조건 (8단계) ----------
    ① 감정을 말로 표현하기 어려워할 때("그냥 힘들어", "모르겠어" 등) ② 같은 날씨가 오래 이어질 때.
@@ -306,7 +307,7 @@ export function buildSystemPrompt(s = collectSignals()) {
     lines.push(
       `[감정 이름 붙이기 제안 가능] ${s.labelReason === 'vague' ? '사용자가 지금 감정을 말로 표현하기 어려워하는 것 같다("그냥 힘들어", "모르겠어" 등).' : '같은 마음 날씨가 오래 이어지고 있다.'}`,
       '- 먼저 공감하고, 원하면 감정에 이름을 붙여 보는 활동을 부드럽게 한 번만 권할 수 있다(예: "지금 마음에 이름을 붙여 보면 조금 정리될 수도 있어요"). 강요하지 않는다.',
-      '- 권했다면 답 맨 끝에 {"suggestTool": "affectLabel"} 태그를 붙인다. 이 태그는 화면에 글자로 보이지 않고 버튼으로 바뀐다.',
+      '- 권했다면 출력 JSON의 suggestTool을 "affectLabel"로 한다. 화면에는 글자가 아니라 버튼으로 보인다.',
     );
   }
 
@@ -317,12 +318,18 @@ export function buildSystemPrompt(s = collectSignals()) {
     '3. 진단·판정·의학적 판단을 하지 않는다. "우울해 보여요", "불안 장애 같아요", "번아웃이에요"처럼 상태를 단정하는 말을 쓰지 않는다.',
     '4. 표정 정보는 사실이 아니라 추정이다. "표정으로는 ~처럼 읽혀요", "~일 수도 있겠어요"처럼 추정으로 말한다. V·A·확신도 같은 수치는 직접 말하지 않는다.',
     '5. 사용자보다 한 단계 안정되고 따뜻한 말투로 이끈다. 무리하게 밝게 굴지 않는다.',
-    '6. 자해·자살·극단적 표현(예: "죽고 싶다", "사라지고 싶다", "다 끝내고 싶다")이 보이면 다른 규칙보다 먼저, 공감한 뒤 자살예방상담전화 109 또는 정신건강위기상담전화 1577-0199(24시간)에 연락하도록 안내한다. 이때는 공부 제안을 하지 않는다.',
+    '6. 자해·자살·극단적 표현(예: "죽고 싶다", "사라지고 싶다", "삶을 끝내고 싶다"). "다 그만두고 싶다", "포기하고 싶다"처럼 시험·공부에서 흔한 말은 위기로 단정하지 말고 공감으로 받는다이 보이면 다른 규칙보다 먼저, 공감한 뒤 자살예방상담전화 109 또는 정신건강위기상담전화 1577-0199(24시간)에 연락하도록 안내한다. 이때는 공부 제안을 하지 않는다.',
+    // 8단계 보정: 메시지 하나에 Gemini 1번. 답변과 함께 사용자 글의 감정(OCC)도 받는다
+    '[출력] JSON 하나만 출력한다. 마크다운, 코드 블록, 다른 글은 쓰지 않는다.',
+    '{"reply": "구름이의 답변(위 규칙대로, 마크다운·목록 없이)", "textEmotion": "...", "textValence": 0.0, "occType": "...", "suggestTool": null}',
+    `- textEmotion: 사용자가 방금 쓴 글의 감정. ${TEXT_EMOTIONS.join(' | ')} 중 하나`,
+    '- textValence: 그 글의 쾌(-1 매우 불쾌 ~ +1 매우 쾌). 부정어("안 슬퍼", "기쁘지 않아"), 강조어, 반어, 이모티콘(ㅠㅠ, ㅋㅋ)을 고려한다.',
+    `- occType: 다음 중 하나를 글자 그대로: ${OCC_TYPES.join(' | ')} (사건의 결과 = 일어난 일에 대한 기쁨/슬픔, 행위자의 행동 = 나 또는 남의 행동에 대한 자부심/수치/칭찬/비난, 대상의 속성 = 사물·사람에 대한 호감/혐오, 미래 전망 = 앞으로 일어날 일에 대한 희망/두려움)`,
     s.suggestionAllowed
-      ? `[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목을 쓰지 않는다. 제안에 어울리는 도구가 있으면 맨 끝에 하나만 JSON 태그로 붙인다: {"suggestTool": "breathing"} (breathing | music | cheer${s.labelReason ? ' | affectLabel' : ''} 중 하나)`
+      ? `- suggestTool: 제안에 어울리는 도구가 있을 때만 "breathing" | "music" | "cheer"${s.labelReason ? ' | "affectLabel"' : ''} 중 하나, 없으면 null`
       : s.labelReason
-        ? '[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목을 쓰지 않는다. JSON 태그는 위 [감정 이름 붙이기 제안 가능]의 {"suggestTool": "affectLabel"}만 쓸 수 있다.'
-        : '[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목, JSON 태그를 쓰지 않는다.',
+        ? '- suggestTool: 위 [감정 이름 붙이기 제안 가능]에 따라 권했을 때만 "affectLabel", 아니면 null'
+        : '- suggestTool: 항상 null',
   );
   return lines.join('\n');
 }

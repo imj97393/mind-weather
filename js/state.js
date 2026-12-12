@@ -56,7 +56,7 @@ export const state = {
 
   // 화면 상태 (정서 변수가 아닌 것)
   app: {
-    mode: 'weather',           // weather | focus | tools | timeline
+    mode: 'weather',           // weather | focus | dictionary(감정 사전) | timeline
     consent: null,             // null(아직 안 물음) | 'granted' | 'declined'
     cameraOn: false,
     simulate: false,           // 개발용 감정 시뮬레이션이 켜져 있으면 카메라 결과 대신 쓴다

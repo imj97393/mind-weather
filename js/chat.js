@@ -4,6 +4,7 @@
 // 서버로 가는 것: 동적 System Prompt(감정 숫자 변수) + 사용자가 쓴 글 + 구름이의 이전 답. 영상·이미지·랜드마크는 보내지 않는다.
 import { collectSignals, buildSystemPrompt, analyzeConversation, PERSONAS, markLabelSuggested } from './persona.js';
 import { state } from './state.js';
+import { hasCrisisSignal, CRISIS_MESSAGE } from './crisis.js';
 
 /* ==================== 설정 상수 ==================== */
 // 모델 이름은 이 상수로만 관리한다. 2026-12-12 공식 문서(ai.google.dev → aistudio.google.com/docs/models)에서 확인.
@@ -13,8 +14,13 @@ export const FALLBACK_MODEL = 'gemini-3.8-flash';  // 예비
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const HISTORY_TURNS = 6;          // 최근 대화 6턴(사용자·구름이 한 쌍 = 1턴)을 함께 보낸다
 const REQUEST_TIMEOUT_MS = 25000; // 요청 한 번의 대기 시간
-const RETRY_DELAYS_MS = [1000, 2000]; // 500/503/429면 1초, 2초 쉬고 최대 2번 다시 시도
-const RETRY_STATUS = [429, 500, 503];
+const RETRY_DELAYS_MS = [1000, 2000]; // 500/503이면 1초, 2초 쉬고 최대 2번 다시 시도 (429는 같은 모델로 다시 보내지 않는다)
+const RETRY_STATUS = [500, 503];
+const QUOTA_MAX_WAIT_MS = 10000;  // 429일 때 서버가 알려 준 대기(retryDelay / Retry-After)를 따르되 최대 10초
+const QUOTA_TEXT = '요청이 많아서 잠깐 쉬어 가요(한도).';
+export const MIN_CALL_GAP_MS = 3000; // 생성 요청 사이 최소 간격 3초
+const CHAT_MAX_OUTPUT_TOKENS = 512;  // 구름이 답변(3문장 + JSON 몇 칸). 생각 토큰도 여기에 포함된다 (이전 1024)
+const CHAT_THINKING = 'minimal';     // 답변은 모델이 받는 가장 낮은 생각 단계로 (3.6 = minimal, 3.8 = low)
 const FALLBACK_STATUS = [404, 500, 503]; // 재시도 뒤에도 이 오류면 예비 모델로 한 번 더
 const MAX_OUTPUT_TOKENS = 1024;   // 생각(thinking) 토큰도 여기에 포함되므로 넉넉히
 const THINKING_LEVEL = 'low';     // 짧은 대화라 생각은 적게(응답 속도 우선). REST 값은 소문자(공식 문서 예시)
@@ -62,14 +68,8 @@ let lastRequest = null; // 패널 표시용: { at, mode, model, note, signals, s
 
 export function getLastRequest() { return lastRequest; }
 
-/* ---------- 위기 표현 (오프라인에서도 안전 안내가 빠지지 않게 하는 보조 장치) ---------- */
-const CRISIS_PATTERN = /죽고\s*싶|자살|자해|사라지고\s*싶|살기\s*싫|살고\s*싶지\s*않|끝내고\s*싶|목숨|손목을?\s*긋/;
-export const CRISIS_MESSAGE =
-  '많이 힘든 마음을 말해 주셔서 고마워요. 혼자 견디지 않으셔도 돼요, 지금 자살예방상담전화 109나 정신건강위기상담전화 1577-0199(24시간)에 연락해 이야기 나눠 보시면 좋겠어요.';
-
-export function hasCrisisSignal(text) {
-  return CRISIS_PATTERN.test(text);
-}
+/* ---------- 위기 표현: 목록과 판정은 js/crisis.js 한 곳에서 관리한다(마음 이름 붙이기와 같은 목록) ---------- */
+export { hasCrisisSignal, CRISIS_MESSAGE };
 
 /* ---------- 오프라인 답변: 사용자 글을 읽고 [공감] + (말투 문장 | 제안) + [더 듣는 질문] ----------
    감정 분류는 persona.js의 classifyText(키워드)와 같다. 페르소나는 말투 문장에만 반영한다. */
@@ -240,7 +240,7 @@ function describeHttpError(status, body) {
   const msg = String(body?.error?.message ?? '');
   const details = JSON.stringify(body?.error?.details ?? '');
   const keyProblem = /API[_ ]?key/i.test(msg) || /API_KEY/.test(details);
-  if (status === 429) return new ChatError('quota', '요청 한도에 걸렸어요(429). 1분쯤 뒤에 다시 해 주세요.', status);
+  if (status === 429) return new ChatError('quota', QUOTA_TEXT, status);
   if (status === 403) return new ChatError('key', '키 권한을 확인해 주세요(403).', status);
   if (status === 400 && keyProblem) return new ChatError('key', 'API 키가 올바르지 않아요(400).', status);
   if (status === 401) return new ChatError('key', 'API 키를 확인할 수 없어요(401).', status);
@@ -248,6 +248,32 @@ function describeHttpError(status, body) {
   if (status === 404) return new ChatError('model', '모델을 찾지 못했어요(404).', status);
   if (status >= 500) return new ChatError('server', `Gemini 서버가 바빠요(${status}).`, status);
   return new ChatError('unknown', `알 수 없는 오류예요(${status}).`, status);
+}
+
+/* ---------- 호출 횟수(이번 세션, 메모리)와 생성 요청 간격 ---------- */
+// lastMs: 마지막 구름이 답변의 체감 시간(3초 간격 대기·재시도 포함), lastFetchMs: 마지막 생성 요청 하나의 서버 응답 시간
+const callStats = { total: 0, generate: 0, diagnose: 0, quota429: 0, lastMs: null, lastFetchMs: null };
+export function getCallStats() { return { ...callStats }; }
+function countCall(kind, status) {
+  callStats.total += 1;
+  callStats[kind] += 1;
+  if (status === 429) callStats.quota429 += 1;
+}
+let lastGenerateAt = -Infinity;
+// 생성 요청(generateContent)을 보내기 전에 부른다: 앞 요청을 보낸 지 3초가 안 됐으면 남은 시간만큼 기다린다
+async function waitCallGap() {
+  const wait = lastGenerateAt + MIN_CALL_GAP_MS - performance.now();
+  if (wait > 0) await sleep(wait);
+  lastGenerateAt = performance.now();
+}
+
+// 429 응답에서 기다릴 시간(ms): 본문 error.details의 RetryInfo.retryDelay("7s") 또는 Retry-After 헤더(초). 없으면 null
+export function retryDelayMs(body, retryAfterHeader) {
+  const info = (body?.error?.details ?? []).find((d) => typeof d?.retryDelay === 'string');
+  const fromBody = info ? Number.parseFloat(info.retryDelay) : NaN;
+  if (Number.isFinite(fromBody)) return Math.round(fromBody * 1000);
+  const fromHeader = Number.parseFloat(retryAfterHeader ?? '');
+  return Number.isFinite(fromHeader) ? Math.round(fromHeader * 1000) : null;
 }
 
 /* ---------- Gemini 호출 ---------- */
@@ -258,15 +284,18 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
   let body = null;
   for (let attempt = 0; ; attempt += 1) {
     const useThinking = !noThinkingConfig.has(model);
-    const level = thinkingLevelFor(model, THINKING_LEVEL);
+    const level = thinkingLevelFor(model, opts.thinking ?? THINKING_LEVEL);
+    const maxTokens = opts.maxTokens ?? MAX_OUTPUT_TOKENS;
     const generationConfig = {
-      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      maxOutputTokens: maxTokens,
       ...(useThinking ? { thinkingConfig: { thinkingLevel: level } } : {}),
       ...(opts.json ? { responseMimeType: 'application/json' } : {}),
     };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
+    await waitCallGap();
+    const tFetch = performance.now();
     try {
       res = await fetch(`${API_BASE}/${model}:generateContent`, {
         method: 'POST',
@@ -281,20 +310,24 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
       clearTimeout(timer);
     }
 
+    countCall('generate', res.status);
     body = null;
     try { body = await res.json(); } catch { /* 본문이 JSON이 아닐 수 있다 */ }
+    callStats.lastFetchMs = Math.round(performance.now() - tFetch);
     if (res.ok) break;
 
     logApiError({
       where: opts.label ?? '구름이 답변', model, status: res.status, body,
-      settings: `${useThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=${MAX_OUTPUT_TOKENS}${opts.json ? ', JSON 모드' : ''}`,
+      settings: `${useThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=${maxTokens}${opts.json ? ', JSON 모드' : ''}`,
     });
     // 이 모델이 생각 설정을 받지 않으면(400, 메시지에 thinking) 설정을 빼고 한 번만 다시 보내고, 이후로도 이 모델에는 빼고 보낸다
     if (res.status === 400 && useThinking && attempt === 0 && /thinking/i.test(String(body?.error?.message ?? ''))) {
       noThinkingConfig.add(model);
       continue;
     }
-    throw describeHttpError(res.status, body);
+    const err = describeHttpError(res.status, body);
+    if (res.status === 429) err.retryMs = retryDelayMs(body, res.headers?.get?.('retry-after'));
+    throw err;
   }
 
   if (body?.promptFeedback?.blockReason) {
@@ -314,11 +347,11 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
 
 // 다른 모듈(textemotion.js)이 같은 모델 호출을 재사용하는 입구: 기본 모델에 한 번만(재시도·예비 모델 없음).
 // 키가 없거나 오프라인 강제면 보내지 않고 오류를 던진다. 반환: 답 텍스트
-export async function requestGeminiOnce(systemPrompt, userText, { timeoutMs = REQUEST_TIMEOUT_MS, json = false, label = '글 감정 분석' } = {}) {
+export async function requestGeminiOnce(systemPrompt, userText, { timeoutMs = REQUEST_TIMEOUT_MS, json = false, label = 'Gemini 요청', thinking, maxTokens } = {}) {
   if (isOfflineForced()) throw new ChatError('forced', '오프라인 강제(개발용)라 보내지 않았어요.');
   const apiKey = loadApiKey();
   if (!apiKey) throw new ChatError('nokey', '키가 없어 보내지 않았어요.');
-  return callOnce(GEMINI_MODEL, apiKey, systemPrompt, [{ role: 'user', parts: [{ text: userText }] }], { timeoutMs, json, label });
+  return callOnce(GEMINI_MODEL, apiKey, systemPrompt, [{ role: 'user', parts: [{ text: userText }] }], { timeoutMs, json, label, thinking, maxTokens });
 }
 
 export function isOfflineForced() { return !!state.app.forceOffline; }
@@ -326,21 +359,65 @@ export function isOfflineForced() { return !!state.app.forceOffline; }
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 // 기본 모델: 429/500/503이면 1초·2초 쉬고 최대 2번 재시도 → 그래도 404/500/503이면 예비 모델로 한 번 더
-async function callGemini(apiKey, systemPrompt, contents) {
+// 기본 모델: 500/503이면 1초·2초 쉬고 최대 2번 재시도 → 그래도 404/500/503이면 예비 모델로 한 번 더.
+// 429(한도): 같은 모델로 다시 보내지 않는다. 서버가 알려 준 대기를 최대 10초만 기다린 뒤 예비 모델을 한 번만 시도하고,
+//           그것도 실패하면 오류(quota)를 던져 오프라인 답변으로 이어 가게 한다.
+async function callGemini(apiKey, systemPrompt, contents, opts = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
     try {
-      return { text: await callOnce(GEMINI_MODEL, apiKey, systemPrompt, contents), model: GEMINI_MODEL };
+      return { text: await callOnce(GEMINI_MODEL, apiKey, systemPrompt, contents, opts), model: GEMINI_MODEL };
     } catch (err) {
       lastErr = err;
       if (!RETRY_STATUS.includes(err.status) || attempt === RETRY_DELAYS_MS.length) break;
       await sleep(RETRY_DELAYS_MS[attempt]);
     }
   }
+  if (lastErr.status === 429) {
+    if (lastErr.retryMs) await sleep(Math.min(lastErr.retryMs, QUOTA_MAX_WAIT_MS));
+    if (!FALLBACK_MODEL || FALLBACK_MODEL === GEMINI_MODEL) throw lastErr;
+    try {
+      return { text: await callOnce(FALLBACK_MODEL, apiKey, systemPrompt, contents, opts), model: FALLBACK_MODEL };
+    } catch {
+      throw new ChatError('quota', QUOTA_TEXT, 429);
+    }
+  }
   if (FALLBACK_MODEL && FALLBACK_STATUS.includes(lastErr.status)) {
-    return { text: await callOnce(FALLBACK_MODEL, apiKey, systemPrompt, contents), model: FALLBACK_MODEL };
+    return { text: await callOnce(FALLBACK_MODEL, apiKey, systemPrompt, contents, opts), model: FALLBACK_MODEL };
   }
   throw lastErr;
+}
+
+/* ---------- 구름이 답변 JSON {reply, textEmotion, textValence, occType, suggestTool} ----------
+   형식이 맞으면 그대로, JSON이 잘렸으면(토큰 한도) reply만 꺼내고, JSON이 아니면 글 전체를 답으로 쓴다. */
+export function parseChatJSON(text) {
+  const raw = String(text).replace(/```(?:json)?/gi, '').trim();
+  const m = raw.match(/\{[\s\S]*\}/);
+  if (m) {
+    try {
+      const o = JSON.parse(m[0]);
+      if (typeof o.reply === 'string' && o.reply.trim()) {
+        return {
+          format: 'json',
+          reply: o.reply.trim(),
+          suggestTool: typeof o.suggestTool === 'string' ? o.suggestTool : null,
+          textEmotion: { textEmotion: o.textEmotion, textValence: o.textValence, occType: o.occType },
+        };
+      }
+    } catch { /* 아래에서 살려 본다 */ }
+  }
+  if (raw.startsWith('{')) {
+    // 잘린 JSON: "reply": "..." 부분만 꺼낸다
+    const r = raw.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/);
+    if (r && r[1].trim()) {
+      let reply;
+      try { reply = JSON.parse(`"${r[1]}"`); } catch { reply = r[1].replace(/\\"/g, '"'); }
+      return { format: 'salvage', reply: reply.trim(), suggestTool: null, textEmotion: null };
+    }
+    return null; // 읽을 수 없는 JSON
+  }
+  const tag = splitToolTag(raw); // 모델이 JSON 대신 글로 답한 경우 (예전 태그 방식도 지운다)
+  return { format: 'text', reply: tag.reply, suggestTool: tag.suggestTool, textEmotion: null };
 }
 
 // {"suggestTool": "..."} 태그를 답에서 모두 떼어 낸다(화면에 글자로 보이지 않게). 첫 번째 도구 이름만 쓴다.
@@ -388,28 +465,41 @@ export async function sendChat(userText) {
   if (isOfflineForced()) return offline('오프라인 강제(개발용) → 전송하지 않음', 'forced', '오프라인 강제 모드라 미리 쓴 답으로 답해요.');
   if (!apiKey) return offline('API 키가 없어 전송하지 않음', 'nokey', '키가 없어 오프라인 모드로 답해요.');
 
+  const t0 = performance.now();
   try {
-    const { text, model } = await callGemini(apiKey, systemPrompt, recentContents());
+    const { text, model } = await callGemini(apiKey, systemPrompt, recentContents(), {
+      json: true, thinking: CHAT_THINKING, maxTokens: CHAT_MAX_OUTPUT_TOKENS, label: '구름이 답변',
+    });
+    const elapsedMs = Math.round(performance.now() - t0);
+    callStats.lastMs = elapsedMs;
+    const parsed = parseChatJSON(text);
+    if (!parsed) throw new ChatError('format', '답의 형식을 읽지 못했어요.');
     lastRequest = {
       ...base,
       mode: 'online',
       model,
-      note: model === GEMINI_MODEL ? `${model}에 전송` : `${GEMINI_MODEL} 실패 → 예비 모델 ${model}에 전송`,
+      elapsedMs,
+      format: parsed.format,
+      fetchMs: callStats.lastFetchMs,
+      note: `${model === GEMINI_MODEL ? `${model}에 전송` : `${GEMINI_MODEL} 실패 → 예비 모델 ${model}에 전송`} · 서버 응답 ${(callStats.lastFetchMs / 1000).toFixed(1)}초(체감 ${(elapsedMs / 1000).toFixed(1)}초) · ${{ json: 'JSON 답', salvage: 'JSON이 잘려 답만 사용', text: 'JSON이 아니라 글 답' }[parsed.format]}`,
     };
     lastNoticeKind = null; // 연결되면 다음 오류 안내는 다시 처음부터
-    const { reply, suggestTool: rawTool } = splitToolTag(text);
-    const suggestTool = allowedTool(rawTool, signals);
+    const { reply } = parsed;
+    const suggestTool = allowedTool(parsed.suggestTool, signals);
     if (suggestTool === 'affectLabel') markLabelSuggested();
     history.push({ role: 'model', text: reply });
     const needsSafety = crisis && !/109|1577-0199/.test(reply); // 모델이 위기 안내를 빠뜨리면 따로 덧붙인다
     return {
       reply, mode: 'online', crisis: needsSafety, notice: null,
       suggestTool,
+      textEmotion: parsed.textEmotion, // ui.js가 textemotion.applyReplyTextEmotion()으로 기록·화면을 덮어쓴다
+      elapsedMs,
     };
   } catch (err) {
     const known = err instanceof ChatError;
     console.warn('[구름이] Gemini 호출 실패:', known ? err.kind : 'unknown'); // 키·요청 본문은 찍지 않는다
     const reason = known ? err.message : '알 수 없는 오류예요.';
+    callStats.lastMs = Math.round(performance.now() - t0);
     return offline(`전송 실패 → 오프라인 답변 (${reason})`, known ? err.kind : 'unknown', `${reason} 오프라인으로 답할게요.`);
   }
 }
@@ -430,6 +520,7 @@ async function probe(url, init, timeoutMs) {
   const ms = () => Math.round(performance.now() - t0);
   try {
     const res = await fetch(url, { ...init, signal: controller.signal });
+    countCall('diagnose', res.status);
     let body = null;
     try { body = await res.json(); } catch { /* JSON이 아닐 수 있다 */ }
     return { reached: true, status: res.status, body, ms: ms() };
@@ -448,6 +539,7 @@ async function canReachHost(timeoutMs) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     await fetch(API_HOST_ROOT, { mode: 'no-cors', signal: controller.signal });
+    countCall('diagnose', 0);
     return true;
   } catch {
     return false;
@@ -606,25 +698,26 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   set(gen, 'run', `${useModel}에 짧은 요청을 보내는 중…`);
   const attempt = async (name, limitMs) => {
     const level = thinkingLevelFor(name, 'minimal'); // 모델이 받는 가장 낮은 단계 (3.8은 minimal 불가 → low)
-    const send = (withThinking) => probe(`${API_BASE}/${name}:generateContent`, {
+    const send = async (withThinking) => { await waitCallGap(); return probe(`${API_BASE}/${name}:generateContent`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: '안녕' }] }],
         generationConfig: { maxOutputTokens: 16, ...(withThinking ? { thinkingConfig: { thinkingLevel: level } } : {}) },
       }),
-    }, limitMs);
+    }, limitMs); };
     const desc = (withThinking) => `${withThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=16`;
-    const t0 = performance.now();
     const useThinking = !noThinkingConfig.has(name);
     let r = await send(useThinking);
+    let spent = r.ms; // 3초 간격 대기는 빼고, 요청 자체에 걸린 시간만 더한다
     noteDiagError(r, '연결 진단 ④ 생성', name, desc(useThinking));
     if (useThinking && r.reached && r.status === 400 && /thinking/i.test(String(r.body?.error?.message ?? ''))) {
       noThinkingConfig.add(name); // 이 모델이 생각 설정을 받지 않으면 빼고 한 번 더
       r = await send(false);
+      spent += r.ms;
       noteDiagError(r, '연결 진단 ④ 생성(설정 빼고 재시도)', name, desc(false));
     }
-    return { r, ms: Math.round(performance.now() - t0) };
+    return { r, ms: spent };
   };
   const failText = (r) => (r.reached ? `HTTP ${r.status}${errStatus(r)}로 실패했어요` : r.kind === 'timeout' ? '시간 초과' : `연결 오류(${r.errName})`);
   const canCompare = useModel === primary.name && FALLBACK_MODEL && FALLBACK_MODEL !== useModel && fallback?.state !== 'bad';

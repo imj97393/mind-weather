@@ -1,9 +1,10 @@
 // 텍스트 감정(OCC 인지 평가) + 표정-텍스트 불일치 판정 (PLAN 3.4, 3.5)
-// 두 경로: (a) 사전 방식 — 즉시, 인터넷 없이 / (b) Gemini 방식 — 글만 보내 JSON을 받고, 오면 (a)를 덮어쓴다.
-// Gemini에는 사용자가 쓴 글만 보낸다. 표정 숫자·영상·랜드마크는 이 요청에 넣지 않는다.
+// 두 경로: (a) 사전 방식 — 메시지를 보내는 순간 즉시, 인터넷 없이. 답변 전의 불일치 판정·페르소나는 이것으로 한다.
+//          (b) Gemini 방식 — 별도 호출 없이 구름이 답변 응답(JSON)에 함께 받은 textEmotion·textValence·occType으로
+//              기록과 화면 표시를 나중에 덮어쓴다(8단계 보정: 메시지 하나에 Gemini 호출 1번). 형식이 맞지 않으면 (a) 유지.
 import { state } from './state.js';
 import { LOW_CONFIDENCE, VA_COORDS, getFaceHistory, getRawWeatherCause } from './emotion.js';
-import { requestGeminiOnce, isOfflineForced, loadApiKey } from './chat.js';
+import { isOfflineForced, loadApiKey } from './chat.js';
 import {
   LEXICON, INTENSIFIERS, PRE_NEGATION, WEAK_NEGATORS, POST_NEGATION, SELF_NEGATED, NEGATOR_WORDS,
   EMOTICONS, OCC_RULES, OCC_TYPES, TEXT_EMOTIONS,
@@ -20,7 +21,6 @@ export const FACE_WINDOW_MS = 3000;                      // 전송 직전 몇 �
 const FACE_MIN_SAMPLES = 5;                              // 3초 안에 표정 표본이 이보다 적으면(약 0.5초) "표정 정보 없음"
 const TEXT_MIN_ABS_V = 0.2;                              // 말의 |V|가 이보다 작으면(중립·놀람) 부호를 정할 수 없어 판정하지 않음 [AI 추가]
 const SURPRISE_DIRECTION_V = 0.2;                        // 놀람 모호일 때 말 V가 이만큼 넘으면 그 방향으로 본다
-const GEMINI_TEXT_TIMEOUT_MS = 8000;                     // Gemini 텍스트 감정 대기 시간(재시도 없음)
 
 /* ---- 불일치 유형 (사용자 설계: 공식은 그대로, 불일치일 때만 표정 쪽 모양으로 나눔) ----
    masking : 표정 V ≥ +TYPE_V 이고 말이 불쾌 (웃는데 힘든 말 — "웃고 있어도"를 쓸 수 있는 유일한 유형)
@@ -121,43 +121,32 @@ function occFromRules(text, valence, emotion) {
 
 const round2 = (x) => Math.round(x * 100) / 100;
 
-/* ---------- (b) Gemini 방식 ---------- */
-const TEXT_PROMPT = [
-  '너는 한국어 문장의 감정을 OCC 인지 평가 모델로 분류하는 분석기다. 사용자 글 하나만 보고 JSON 하나만 출력한다.',
-  '형식: {"textEmotion": "...", "textValence": 숫자, "occType": "...", "reason": "..."}',
-  `- textEmotion: ${TEXT_EMOTIONS.join(' | ')} 중 하나`,
-  '- textValence: -1(매우 불쾌) ~ +1(매우 쾌). 부정어("안 슬퍼", "기쁘지 않아"), 강조어, 반어, 이모티콘(ㅠㅠ, ㅋㅋ)을 고려한다.',
-  `- occType: 다음 중 하나를 글자 그대로: ${OCC_TYPES.join(' | ')}`,
-  '  (사건의 결과 = 일어난 일에 대한 기쁨/슬픔, 행위자의 행동 = 나 또는 남의 행동에 대한 자부심/수치/칭찬/비난, 대상의 속성 = 사물·사람에 대한 호감/혐오, 미래 전망 = 앞으로 일어날 일에 대한 희망/두려움)',
-  '- reason: 판단 근거를 25자 이내 한국어로. 진단하거나 상태를 단정하지 않는다.',
-].join('\n');
-
-function parseGeminiJSON(text) {
-  try {
-    const clean = String(text).replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
-    const o = JSON.parse(clean);
-    const v = Number(o.textValence);
-    if (!Number.isFinite(v) || !TEXT_EMOTIONS.includes(o.textEmotion)) return null;
-    return {
-      emotion: o.textEmotion,
-      valence: round2(clamp(v, -1, 1)),
-      occType: OCC_TYPES.includes(o.occType) ? o.occType : '해당 없음',
-      source: 'gemini',
-      reason: String(o.reason ?? '').slice(0, 60),
-    };
-  } catch {
-    return null;
-  }
+/* ---------- (b) Gemini 방식: 구름이 답변 JSON에 함께 온 글 감정을 검사해 쓴다 ---------- */
+// obj: { textEmotion, textValence, occType, reason? } (chat.js가 답변 JSON에서 꺼내 넘긴다). 형식이 틀리면 null
+export function validateGeminiText(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const v = Number(obj.textValence);
+  if (!Number.isFinite(v) || !TEXT_EMOTIONS.includes(obj.textEmotion)) return null;
+  return {
+    emotion: obj.textEmotion,
+    valence: round2(clamp(v, -1, 1)),
+    occType: OCC_TYPES.includes(obj.occType) ? obj.occType : '해당 없음',
+    source: 'gemini',
+    reason: String(obj.reason ?? '구름이 답변과 함께 받은 판단').slice(0, 60),
+  };
 }
 
-async function analyzeTextGemini(text) {
-  try {
-    const out = await requestGeminiOnce(TEXT_PROMPT, text, { timeoutMs: GEMINI_TEXT_TIMEOUT_MS, json: true });
-    const parsed = parseGeminiJSON(out);
-    return parsed ? { result: parsed, note: 'Gemini 응답으로 덮어씀' } : { result: null, note: 'Gemini JSON 해석 실패 → 사전 결과 유지' };
-  } catch (err) {
-    return { result: null, note: `Gemini 사용 안 함 (${err?.message ?? '알 수 없는 오류'}) → 사전 결과 유지` };
+// 답변이 온 뒤: Gemini 글 감정으로 덮어쓰고, 보낼 때 찍어 둔 표정(face)으로 불일치를 다시 판정한다.
+// 반환: 덮어썼으면 true, 사전 결과를 유지했으면 false
+export function applyReplyTextEmotion(obj, face) {
+  const result = validateGeminiText(obj);
+  if (!result || !face) {
+    state.text.note = '답변에 글 감정이 없거나 형식이 달라 사전 결과 유지';
+    return false;
   }
+  writeText(result, 'Gemini(구름이 답변과 함께 받음)로 덮어씀');
+  writeJudgement(judgeIncongruence(face, result));
+  return true;
 }
 
 /* ---------- 전송 순간의 표정 (직전 3초 평균) ---------- */
@@ -267,26 +256,15 @@ export function textArousal(emotion) {
 }
 
 /* ---------- 바깥에서 부르는 함수 ----------
-   메시지를 보내는 순간 부른다: ① 표정 스냅샷(직전 3초) ② 사전 결과로 바로 판정 ③ Gemini가 오면 덮어쓰고 다시 판정.
+   메시지를 보내는 순간 부른다: ① 표정 스냅샷(직전 3초) ② 사전 결과로 바로 판정 (③ Gemini 판단은 구름이 답변과 함께 와서 applyReplyTextEmotion()으로 덮어쓴다).
    onUpdate: 중간 결과가 나올 때마다 화면을 다시 그리게 부르는 함수 */
 export async function analyzeMessage(text, onUpdate = () => {}) {
   const face = snapshotFace(); // await 전에 찍어야 "전송하는 순간"의 표정이다
-
   const dict = analyzeTextDict(text);
-  const useGemini = !isOfflineForced() && !!loadApiKey();
-  writeText(dict, useGemini ? 'Gemini 응답 기다리는 중(최대 8초)' : (isOfflineForced() ? '오프라인 강제 → 사전 결과' : '키 없음 → 사전 결과'));
+  const willAsk = !isOfflineForced() && !!loadApiKey();
+  writeText(dict, willAsk ? '사전 결과 (구름이 답변과 함께 Gemini 판단이 오면 덮어씀)' : (isOfflineForced() ? '오프라인 강제 → 사전 결과' : '키 없음 → 사전 결과'));
   writeJudgement(judgeIncongruence(face, dict));
   onUpdate();
-
-  if (useGemini) {
-    const { result, note } = await analyzeTextGemini(text);
-    if (result) {
-      writeText(result, note);
-      writeJudgement(judgeIncongruence(face, result));
-    } else {
-      state.text.note = note;
-    }
-    onUpdate();
-  }
   return { face, text: state.text };
 }
+

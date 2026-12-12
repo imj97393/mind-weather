@@ -90,7 +90,7 @@
   <nav class="mode-tabs" role="tablist" aria-label="모드 선택">
     <button type="button" role="tab" class="mode-tab" id="tab-weather" data-mode="weather" aria-controls="mode-weather" aria-selected="true">마음 날씨</button>
     <button type="button" role="tab" class="mode-tab" id="tab-focus" data-mode="focus" aria-controls="mode-focus" aria-selected="false" tabindex="-1">집중 모드</button>
-    <button type="button" role="tab" class="mode-tab" id="tab-tools" data-mode="tools" aria-controls="mode-tools" aria-selected="false" tabindex="-1">마음 쉼터</button>
+    <button type="button" role="tab" class="mode-tab" id="tab-dictionary" data-mode="dictionary" aria-controls="mode-dictionary" aria-selected="false" tabindex="-1">감정 사전</button>
     <button type="button" role="tab" class="mode-tab" id="tab-timeline" data-mode="timeline" aria-controls="mode-timeline" aria-selected="false" tabindex="-1">마음 일지</button>
   </nav>
 
@@ -261,6 +261,7 @@
         <div class="dev-buttons">
           <button type="button" class="btn btn--ghost btn--small" id="conn-test">연결 테스트</button>
         </div>
+        <p class="sim-help conn-stats" id="conn-stats" role="status">이번 세션 Gemini 호출 0회 · 429(한도) 0회</p>
         <p class="sim-help" id="conn-result" role="status">저장된 키로 4단계(도달 → 키 → 모델 → 생성)를 차례로 확인하고, 단계마다 결과와 걸린 시간을 보여 줘요. 키는 어디에도 표시하지 않아요.</p>
         <ol class="conn-steps" id="conn-steps" aria-live="polite"></ol>
         <p class="conn-ask" id="conn-ask" role="status" hidden></p>
@@ -296,8 +297,8 @@
       </div>
     </section>
 
-    <!-- ③ 마음 쉼터 -->
-    <section class="mode-panel" id="mode-tools" role="tabpanel" aria-labelledby="tab-tools" hidden>
+    <!-- ③ 감정 사전 (① 마음 이름 붙이기 ② 감정 단어 둘러보기 ③ 다른 도구) -->
+    <section class="mode-panel" id="mode-dictionary" role="tabpanel" aria-labelledby="tab-dictionary" hidden>
       <article class="card card--label" id="label-card" tabindex="-1" aria-labelledby="label-title">
         <div class="card-head">
           <h2 class="card-title" id="label-title">🏷️ 마음 이름 붙이기</h2>
@@ -372,7 +373,7 @@
             <!-- 구름이 정리 카드 -->
             <section id="label-result" tabindex="-1" aria-labelledby="label-result-title" hidden>
               <h3 class="label-q" id="label-result-title">☁️ 구름이의 정리</h3>
-              <p class="label-loading" id="label-loading" role="status" hidden>구름이가 정리하는 중이에요… (최대 10초)</p>
+              <p class="label-loading" id="label-loading" role="status" hidden>구름이가 정리하는 중이에요… (최대 20초)</p>
               <div class="label-crisis" id="label-crisis" role="alert" hidden>
                 <p>많이 힘든 마음이 담겨 있는 것 같아요. 지금은 정리보다 마음을 지키는 게 먼저예요.</p>
                 <p id="label-crisis-text"></p>
@@ -406,10 +407,10 @@
                 <circle cx="100" cy="100" r="90" class="va-circle"/>
                 <line x1="10" y1="100" x2="190" y2="100" class="va-axis"/>
                 <line x1="100" y1="10" x2="100" y2="190" class="va-axis"/>
-                <text x="150" y="58" class="va-quad">햇살</text>
-                <text x="150" y="150" class="va-quad">산들바람</text>
-                <text x="50" y="150" class="va-quad">비</text>
-                <text x="50" y="58" class="va-quad">폭풍</text>
+                <text x="150" y="58" class="va-quad" id="label-qt-sunny">햇살</text>
+                <text x="150" y="150" class="va-quad" id="label-qt-breeze">산들바람</text>
+                <text x="50" y="150" class="va-quad" id="label-qt-rain">비</text>
+                <text x="50" y="58" class="va-quad" id="label-qt-storm">폭풍</text>
                 <text x="196" y="96" class="va-label" text-anchor="end">쾌</text>
                 <text x="4" y="96" class="va-label" text-anchor="start">불쾌</text>
                 <text x="104" y="8" class="va-label">각성</text>
@@ -424,6 +425,47 @@
             <p class="va-legend"><span class="lg-diamond">◇</span> 고른 단어 · <span class="lg-diamond">◆</span> 평균 · <span class="lg-dot">●</span> 시작 직전 표정</p>
             <p class="label-map-readout" id="label-map-readout"></p>
             <p class="label-compare" id="label-compare" role="status" aria-live="polite"></p>
+          </aside>
+        </div>
+      </article>
+
+
+      <article class="card card--browse" id="browse-card" aria-labelledby="browse-title">
+        <div class="card-head">
+          <h2 class="card-title" id="browse-title">📖 감정 단어 둘러보기</h2>
+          <span class="sim-help" id="browse-count" aria-live="polite"></span>
+        </div>
+        <div class="label-layout">
+          <div class="label-main">
+            <div class="browse-tools">
+              <div class="label-quads" id="browse-filters" role="group" aria-label="날씨로 거르기"></div>
+              <label class="browse-search"><span class="sr-only">감정 단어 검색</span>
+                <input type="search" id="browse-search" class="label-text browse-input" placeholder="단어 일부를 입력해 보세요 (예: 불, 스럽다)" autocomplete="off" maxlength="20">
+              </label>
+            </div>
+            <div class="label-words" id="browse-words"></div>
+            <p class="sim-help" id="browse-empty" hidden>찾는 단어가 없어요. 다른 글자로 찾아보거나 "전체"를 눌러 보세요.</p>
+          </div>
+          <aside class="label-side" aria-label="고른 단어의 위치">
+            <div class="va-map label-map">
+              <svg viewBox="0 0 200 200" role="img" aria-label="누른 감정 단어(◇)의 쾌·각성 위치">
+                <circle cx="100" cy="100" r="90" class="va-circle"/>
+                <line x1="10" y1="100" x2="190" y2="100" class="va-axis"/>
+                <line x1="100" y1="10" x2="100" y2="190" class="va-axis"/>
+                <text x="150" y="58" class="va-quad" id="browse-qt-sunny">햇살</text>
+                <text x="150" y="150" class="va-quad" id="browse-qt-breeze">산들바람</text>
+                <text x="50" y="150" class="va-quad" id="browse-qt-rain">비</text>
+                <text x="50" y="58" class="va-quad" id="browse-qt-storm">폭풍</text>
+                <text x="196" y="96" class="va-label" text-anchor="end">쾌</text>
+                <text x="4" y="96" class="va-label" text-anchor="start">불쾌</text>
+                <text x="104" y="8" class="va-label">각성</text>
+                <text x="104" y="198" class="va-label">이완</text>
+                <circle cx="100" cy="100" r="13.5" class="va-fog-zone"/>
+                <g id="browse-map-words"></g>
+              </svg>
+            </div>
+            <p class="label-map-readout" id="browse-readout">카드를 누르면 그 단어의 위치(◇)가 여기에 보여요.</p>
+            <p class="sim-help">단어와 뜻은 직접 쓴 36개예요. 지도 위 위치(좌표)는 AI 초안이라 바뀔 수 있어요.</p>
           </aside>
         </div>
       </article>
