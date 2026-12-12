@@ -1,7 +1,7 @@
 // 감정 사전 (PLAN 5.1, 8단계 · 8단계 보정에서 "마음 이름 붙이기"와 "감정 단어 둘러보기"를 한 화면으로 합침)
 // 한 화면: 검색·사분면 필터 → 단어 카드(누르면 선택, 최대 6개) → 오른쪽 작은 마음 지도(◇ 단어, ◆ 평균, ● 표정)와 선택 트레이
 //   → [이 감정들로 마음 이름 붙이기 →] → ② 상황 떠올리기 → ③ 생각과 감정 연결 → 구름이 정리 카드 (① 감정 고르기는 사전에서 한 것으로 본다)
-// 아이디어 출처: "감정에 이름을 붙이면 거리 두기에 도움이 된다"는 생각과 3단계 흐름만 참고했다. 단어 36개·정의는 사용자가 직접 썼고, 36개는 AI 초안(사용자 검토).
+// 아이디어 출처: "감정에 이름을 붙이면 거리 두기에 도움이 된다"는 생각과 3단계 흐름만 참고했다. 단어 36개·정의는 사용자가 직접 썼고, 36개는 AI 초안을 사용자가 검토해 통과시켰다(72개 모두 reviewed: true).
 // 개인정보: 사용자가 쓴 글(상황·생각)은 이 모듈의 변수에만 있고 어디에도 저장하지 않는다. 닫으면 지운다(입력칸·숨은 정리 영역까지).
 //   저장은 사용자가 "복사"를 눌러 클립보드로 옮길 때뿐이다. 마음 일지에는 고른 감정 이름만 남긴다(글은 제외).
 //   AI(Gemini)에는 "구름이에게 정리 받기"를 눌렀을 때만 상황·생각 글과 감정 이름을 보낸다. 표정 영상·좌표는 보내지 않는다.
@@ -9,7 +9,7 @@ import { state } from './state.js';
 import { EMOTION_WORDS, WORDS_BY_NAME, QUADRANTS } from './emotionwords.js';
 import { snapshotFace } from './textemotion.js';
 import { recordEvent, EVENT, loopVerdict } from './timeline.js';
-import { requestGeminiOnce, isOfflineForced, isSaveMode, loadApiKey } from './chat.js';
+import { requestGeminiOnce, isOfflineForced, isSaveMode, loadApiKey, remainingCallsToday, isBudgetLow } from './chat.js';
 import { hasCrisisSignal, CRISIS_MESSAGE } from './crisis.js';
 
 /* ==================== 설정 상수 ==================== */
@@ -498,13 +498,6 @@ function renderList() {
     const tag = document.createElement('small');
     tag.className = 'browse-tag';
     tag.textContent = `${QUAD_BY_KEY[w.quadrant].emoji} ${QUAD_BY_KEY[w.quadrant].name}`;
-    if (w.source === 'ai-draft') {
-      const draft = document.createElement('span');
-      draft.className = 'draft-badge';
-      draft.textContent = '초안';
-      draft.title = 'AI가 초안을 쓰고 검토한 단어예요';
-      tag.append(' ', draft);
-    }
     b.append(name, def, tag);
     b.addEventListener('click', () => { toggleWord(w.word); setPreview(w.word); });
     b.addEventListener('mouseenter', () => setPreview(w.word));
@@ -628,8 +621,26 @@ function render() {
   renderTray();
   renderMap();
   if (flow.step === 2) $('label-situation').value = flow.situation;
-  if (flow.step === 3) $('label-thought').value = flow.thought;
+  if (flow.step === 3) { $('label-thought').value = flow.thought; renderAiButtons(); }
   if (flow.step === 4) renderResult();
+}
+
+// ③의 정리 버튼: "구름이에게 정리 받기" 옆에 오늘 남은 AI 호출 수. 예산이 적으면(3회 이하) 또는 절약 모드면 "AI 없이 정리하기"를 기본 버튼으로
+function renderAiButtons() {
+  const ai = $('label-finish-ai');
+  const local = $('label-finish-local');
+  const note = $('label-ai-budget');
+  if (!ai || !local) return;
+  const save = isSaveMode();
+  const left = remainingCallsToday();
+  const localFirst = save || isBudgetLow();
+  ai.classList.toggle('btn--primary', !localFirst);
+  ai.classList.toggle('btn--ghost', localFirst);
+  local.classList.toggle('btn--primary', localFirst);
+  local.classList.toggle('btn--ghost', !localFirst);
+  if (note) {
+    note.textContent = save ? 'AI 호출 절약 모드라 AI 없이 정리돼요' : `오늘 남은 AI 호출 약 ${left}회`;
+  }
 }
 
 function focusFirst() {
@@ -677,3 +688,4 @@ export function initDictionary() {
 export function _getFlow() { return flow; }
 export function _setQuery(q) { query = q; renderList(); }
 export function _setFilter(f) { filter = f; renderList(); }
+export function _renderAiButtons() { renderAiButtons(); }

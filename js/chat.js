@@ -5,12 +5,16 @@
 import { collectSignals, buildSystemPrompt, analyzeConversation, PERSONAS, markLabelSuggested } from './persona.js';
 import { state } from './state.js';
 import { hasCrisisSignal, CRISIS_MESSAGE } from './crisis.js';
+import { budgetCheck, recordCall, markDayExhausted, remainingToday, budgetRows, LOW_BUDGET } from './quota.js';
 
 /* ==================== 설정 상수 ==================== */
 // 모델 목록은 이 배열 하나로 관리한다(우선순위 순). 2026-12-12 공식 문서(aistudio.google.com/docs/models)에서 이름 확인.
 // 사용자 결정: 3.8-flash가 느려서 3.6-flash를 앞에 둔다. 메시지마다 "마지막으로 성공한 모델"을 먼저 시도하고, 쉬는 중인 모델은 건너뛴다.
 // Flash-Lite(gemini-3.5-flash-lite 등, Stable)는 공식 문서에서 무료 등급 한도가 더 넉넉하다는 숫자를 확인하지 못해 넣지 않았다
 // (모델별 한도표는 로그인해야 보이는 aistudio.google.com/rate-limit에만 있음, 2026-12-12 확인).
+// 무료 등급 한도는 모델당 RPM 5·RPD 20(사용자가 비율 제한 페이지에서 확인). 호출 예산은 js/quota.js(분당 4·하루 18로 여유).
+// Gemini 4 Hydrogen: 모델 목록 GET으로 정확한 이름과 generateContent 지원을 아직 확인하지 못해 넣지 않았다.
+//   연결 테스트 ③이 목록에서 찾아 이름을 보여 준다. 확인되면 이 배열의 세 번째에 넣는다.
 export const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-3.8-flash'];
 export const GEMINI_MODEL = GEMINI_MODELS[0];    // 진단·표시용 별칭(첫 번째 후보)
 export const FALLBACK_MODEL = GEMINI_MODELS[1];  // 진단·표시용 별칭(두 번째 후보)
@@ -28,6 +32,9 @@ const MINUTE_REST_STEPS_MS = [null, 2 * 60000, 5 * 60000, 10 * 60000];
 const MAX_REST_MS = 10 * 60000;
 const TIMEOUT_REST_MS = 30000;
 const QUOTA_TEXT = '한도 때문에 잠시 쉬어 가요.';
+// 호출 예산(js/quota.js)이 없을 때: 요청을 보내지 않고 오프라인으로 답한다
+export const BUDGET_DAY_TEXT = '오늘 무료 AI 호출 한도를 거의 다 썼어요. 오프라인 모드로 이어 갈게요.';
+export const BUDGET_MINUTE_TEXT = '잠깐 쉬어 갈게요. AI 호출이 1분 안에 몰려서 이번 답은 오프라인으로 해요.';
 const DAY_TEXT = '이 모델은 오늘 한도를 다 썼어요. 내일 다시 시도해 주세요.';
 export const MIN_CALL_GAP_MS = 3000; // 생성 요청 사이 최소 간격 3초
 const CHAT_MAX_OUTPUT_TOKENS = 512;  // 구름이 답변(3문장 + JSON 몇 칸). 생각 토큰도 여기에 포함된다 (이전 1024)
@@ -185,7 +192,7 @@ let lastNoticeKind = null;
 let noticeRepeat = 0;
 const REPEAT_NOTICES = ['이번에도 오프라인으로 답했어요.', null]; // 같은 이유가 두 번째면 짧게, 세 번째부터는 생략
 
-const ONCE_ONLY = ['nokey', 'forced', 'save']; // 키 없음·강제·절약 모드 안내는 처음 한 번만
+const ONCE_ONLY = ['nokey', 'forced', 'save', 'budget-day']; // 키 없음·강제·절약 모드 안내는 처음 한 번만
 
 function makeNotice(kind, text) {
   if (kind !== lastNoticeKind) {
@@ -290,10 +297,29 @@ export function restLeftMs(model, now = Date.now()) {
   return r === Infinity ? Infinity : Math.max(0, r - now);
 }
 export function isResting(model, now = Date.now()) { return restLeftMs(model, now) > 0; }
-// 이번 메시지에서 시도할 순서: 마지막으로 성공한 모델 먼저, 그다음 배열 순서. 쉬는 중인 모델은 뺀다.
+// 이 모델을 지금 쓸 수 없는 이유: 'day'(오늘 한도·예산 소진) | 'minute'(분당 예산·잠시 쉬는 중) | null(사용 가능)
+export function blockReason(model, now = Date.now()) {
+  if (mi(model).restUntil === Infinity) return 'day';
+  const b = budgetCheck(model, now);
+  if (b.reason === 'day') return 'day';
+  if (b.reason === 'minute' || isResting(model, now)) return 'minute';
+  return null;
+}
+// 이번 메시지에서 시도할 순서: 마지막으로 성공한 모델 먼저, 그다음 배열 순서. 쉬는 중이거나 예산이 없는 모델은 뺀다.
 export function modelOrder(now = Date.now()) {
   const order = lastSuccessModel ? [lastSuccessModel, ...GEMINI_MODELS.filter((m) => m !== lastSuccessModel)] : [...GEMINI_MODELS];
-  return order.filter((m) => !isResting(m, now));
+  return order.filter((m) => !blockReason(m, now));
+}
+// 쓸 수 있는 모델이 하나도 없을 때 그 이유: 모두 'day'면 'day', 하나라도 잠깐 기다리면 되는 모델이 있으면 'minute'. 쓸 수 있으면 null
+export function budgetBlocked(now = Date.now()) {
+  if (modelOrder(now).length) return null;
+  return GEMINI_MODELS.every((m) => blockReason(m, now) === 'day') ? 'day' : 'minute';
+}
+// 오늘 남은 AI 호출(이 브라우저 기준, 모든 모델 합)
+export function remainingCallsToday(now = Date.now()) { return remainingToday(GEMINI_MODELS, now); }
+export function isBudgetLow(now = Date.now()) { return remainingCallsToday(now) <= LOW_BUDGET; }
+export function getBudgetRows(now = Date.now()) {
+  return budgetRows(GEMINI_MODELS, now).map((r) => ({ ...r, restLeftMs: restLeftMs(r.model, now), block: blockReason(r.model, now) }));
 }
 function restModel(model, ms, reason) {
   const s = mi(model);
@@ -301,7 +327,7 @@ function restModel(model, ms, reason) {
   s.restUntil = ms === Infinity ? Infinity : Math.max(s.restUntil, Date.now() + ms);
   s.restReason = reason;
 }
-export function allModelsOutForToday() { return GEMINI_MODELS.every((m) => mi(m).restUntil === Infinity); }
+export function allModelsOutForToday() { return GEMINI_MODELS.every((m) => blockReason(m) === 'day'); }
 
 // 429 본문의 error.details에서 한도 정보를 읽는다(키는 들어 있지 않고, 들어 있어도 sanitize로 가린다).
 // QuotaFailure.violations[].quotaId / quotaMetric, RetryInfo.retryDelay. "PerDay"면 일일, "PerMinute"면 분당, 모르면 분당으로 취급.
@@ -336,6 +362,7 @@ export function noteQuota(model, body, retryAfterHeader) {
   callStats.quota429 += 1;
   if (q.kind === 'day') {
     restModel(model, Infinity, 'day');
+    markDayExhausted(model); // 일일 카운터를 바로 상한으로 (새로고침해도 오늘은 이 모델을 부르지 않는다)
   } else {
     const n = s.consecutive429;
     const step = n === 1 ? (q.retryDelayMs ?? MINUTE_REST_DEFAULT_MS) : MINUTE_REST_STEPS_MS[Math.min(n - 1, MINUTE_REST_STEPS_MS.length - 1)];
@@ -395,6 +422,7 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
   const s = mi(model);
   s.calls += 1;
   countCall('generate');
+  recordCall(model); // 호출 예산: 실제로 보내는 요청마다 센다(성공·실패 모두)
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const tFetch = performance.now();
@@ -472,9 +500,12 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 // 모델 순환: 쉬지 않는 모델을 순서대로 하나씩(동시에 부르지 않음). 평소 1회, 최대 2회. 첫 시도 12초, 두 번째 8초, 합계 20초.
 // 429 → 그 모델은 쉬는 중(분당/일일) → 다음 모델. 시간 초과 → 30초 쉼 → 다음 모델. 404·5xx·빈 답 → 다음 모델.
-// 키·요청 형식·네트워크 문제는 모델을 바꿔도 같으니 바로 멈춘다. 모든 모델이 쉬는 중이면 요청 없이 'resting'.
+// 키·요청 형식·네트워크 문제는 모델을 바꿔도 같으니 바로 멈춘다. 모든 모델이 쉬는 중이거나 호출 예산(quota.js)이 없으면 요청 없이 'budget'.
 function restingError() {
-  return new ChatError('resting', allModelsOutForToday() ? '모든 모델이 오늘 한도를 다 썼어요. 내일 다시 시도해 주세요.' : QUOTA_TEXT);
+  const why = budgetBlocked() ?? (allModelsOutForToday() ? 'day' : 'minute');
+  const err = new ChatError('budget', why === 'day' ? BUDGET_DAY_TEXT : BUDGET_MINUTE_TEXT);
+  err.budget = why;
+  return err;
 }
 async function callGemini(apiKey, systemPrompt, contents, opts = {}) {
   const order = modelOrder();
@@ -485,6 +516,7 @@ async function callGemini(apiKey, systemPrompt, contents, opts = {}) {
   let idx = 0;
   for (let attempt = 0; attempt < MAX_REQUESTS_PER_MESSAGE && idx < order.length; attempt += 1) {
     const model = order[idx];
+    if (blockReason(model)) { idx += 1; attempt -= 1; continue; } // 앞 시도 사이에 예산이 바닥난 모델은 보내지 않고 건너뛴다
     try {
       const text = await callOnce(model, apiKey, systemPrompt, contents, { ...opts, timeoutMs: limits[attempt], deadline });
       return { text, model, attempts: attempt + 1 };
@@ -497,6 +529,7 @@ async function callGemini(apiKey, systemPrompt, contents, opts = {}) {
     }
   }
   if (lastErr?.kind === 'quota') throw new ChatError('quota', lastErr.quota?.kind === 'day' ? DAY_TEXT : QUOTA_TEXT, 429);
+  if (!lastErr && budgetBlocked()) throw restingError();
   throw lastErr ?? restingError();
 }
 
@@ -577,6 +610,9 @@ export async function sendChat(userText) {
   if (isOfflineForced()) return offline('오프라인 강제(개발용) → 전송하지 않음', 'forced', '오프라인 강제 모드라 미리 쓴 답으로 답해요.');
   if (isSaveMode()) return offline('AI 호출 절약 모드 → 전송하지 않음', 'save', 'AI 호출 절약 모드라 미리 쓴 답으로 답해요.');
   if (!apiKey) return offline('API 키가 없어 전송하지 않음', 'nokey', '키가 없어 오프라인 모드로 답해요.');
+  const blocked = budgetBlocked(); // 호출 예산: 쓸 수 있는 모델이 없으면 Gemini를 부르지 않는다
+  if (blocked === 'day') return offline('오늘 호출 예산 소진 → 전송하지 않음', 'budget-day', BUDGET_DAY_TEXT);
+  if (blocked === 'minute') return offline('분당 호출 예산·쉬는 중 → 전송하지 않음', 'budget-minute', BUDGET_MINUTE_TEXT);
 
   const t0 = performance.now();
   try {
@@ -614,6 +650,7 @@ export async function sendChat(userText) {
     console.warn('[구름이] Gemini 호출 실패:', known ? err.kind : 'unknown'); // 키·요청 본문은 찍지 않는다
     const reason = known ? err.message : '알 수 없는 오류예요.';
     callStats.lastMs = Math.round(performance.now() - t0);
+    if (known && err.kind === 'budget') return offline(`호출 예산 없음 → 오프라인 답변 (${reason})`, `budget-${err.budget}`, reason);
     return offline(`전송 실패 → 오프라인 답변 (${reason})`, known ? err.kind : 'unknown', `${reason} 오프라인으로 답할게요.`);
   }
 }
@@ -682,17 +719,31 @@ function pickFlashCandidates(models) {
     .sort().reverse().slice(0, 5);
 }
 
-async function listFlashCandidates(headers, timeoutMs) {
+// 모델 목록 전체(최대 3쪽). GET이라 생성 호출 예산(RPM·RPD)은 쓰지 않는다. 실패하면 null
+async function listAllModels(headers, timeoutMs) {
   const found = [];
   let url = `${API_BASE}?pageSize=100`;
   for (let page = 0; page < 3 && url; page += 1) {
     const r = await probe(url, { headers }, timeoutMs);
-    if (!r.reached || r.status !== 200) break;
+    if (!r.reached || r.status !== 200) return page === 0 ? null : found;
     found.push(...(r.body?.models ?? []));
     const next = r.body?.nextPageToken;
     url = next ? `${API_BASE}?pageSize=100&pageToken=${encodeURIComponent(next)}` : null;
   }
-  return pickFlashCandidates(found);
+  return found;
+}
+
+// Gemini 4 Hydrogen 후보: 목록에서 이름이나 표시 이름에 "hydrogen"이 들어간 모델과 generateContent 지원 여부.
+// 찾아도 GEMINI_MODELS에 자동으로 넣지 않는다(사용자가 이름을 확인한 뒤 상수에 넣는다).
+export function findHydrogen(models) {
+  return (models ?? [])
+    .filter((m) => /hydrogen/i.test(`${m?.name ?? ''} ${m?.displayName ?? ''}`))
+    .map((m) => ({ name: String(m.name ?? '').replace(/^models\//, ''), displayName: m.displayName ?? '', generate: (m.supportedGenerationMethods ?? []).includes('generateContent') }));
+}
+function hydrogenText(list) {
+  if (list === null) return '\nGemini 4 Hydrogen: 모델 목록을 받지 못해 확인하지 못했어요.';
+  if (!list.length) return '\nGemini 4 Hydrogen: 모델 목록에 없어요(그래서 후보에 넣지 않아요).';
+  return `\nGemini 4 Hydrogen 후보: ${list.map((h) => `${h.name}${h.displayName ? ` (${h.displayName})` : ''} — generateContent ${h.generate ? '지원' : '미지원'}`).join(', ')}${list.some((h) => h.generate) && !list.some((h) => GEMINI_MODELS.includes(h.name)) ? '\n→ 아직 GEMINI_MODELS에는 없어요. 이 이름을 Claude Code에 알려 주면 세 번째 후보로 넣어요.' : ''}`;
 }
 
 const NEXT_NETWORK = [
@@ -790,11 +841,11 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   }
   const label = (v, i) => `${i + 1}순위 ${v.name}: ${v.text}`;
   const anyBad = found.some((v) => v.state === 'bad');
-  let candidates = [];
-  if (anyBad) candidates = await listFlashCandidates(headers, reachMs);
+  const allModels = await listAllModels(headers, reachMs); // 목록 조회(GET)는 생성 호출 예산을 쓰지 않는다
+  const candidates = anyBad ? pickFlashCandidates(allModels ?? []) : [];
   const candText = candidates.length ? `\n지원하는 Flash 계열 후보: ${candidates.join(', ')}` : (anyBad ? '\n지원하는 Flash 계열 후보를 목록에서 찾지 못했어요.' : '');
   const modelMs = Math.round(performance.now() - t3);
-  const detail3 = found.map(label).join('\n') + candText;
+  const detail3 = found.map(label).join('\n') + candText + hydrogenText(allModels === null ? null : findHydrogen(allModels));
   const usableNames = found.filter((v) => v.state === 'ok' || v.state === 'unknown').map((v) => v.name);
   if (found.every((v) => v.state === 'ok')) set(model, 'ok', detail3, modelMs);
   else if (usableNames.length) set(model, 'warn', detail3, modelMs);
@@ -802,6 +853,11 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
 
   // ④에서 쓸 순서: 구름이 답변과 같은 순서(마지막 성공 모델 먼저), 쉬는 중·없는 모델은 뺀다
   const usable = modelOrder().filter((n) => usableNames.includes(n));
+  if (!usable.length && budgetBlocked()) {
+    const why = budgetBlocked();
+    set(gen, 'skip', `호출 예산이 없어 건너뛰었어요(요청을 보내지 않음). ${why === 'day' ? '오늘 예산(모델당 18회)을 다 썼어요.' : '지난 1분 예산(모델당 4회)을 다 썼거나 쉬는 중이에요.'}`);
+    return finish(why === 'day' ? BUDGET_DAY_TEXT : BUDGET_MINUTE_TEXT, []);
+  }
   if (!usable.length) {
     const allResting = found.every((v) => v.state === 'resting');
     set(gen, 'skip', allResting ? '모든 모델이 쉬는 중이라 건너뛰었어요(요청을 보내지 않음).' : '쓸 수 있는 모델이 없어 건너뛰었어요.');
@@ -810,13 +866,15 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   const useModel = usable[0];
   const second = usable[1] ?? null;
 
-  /* ④ 생성: 토큰 16개, 생각 최소. 첫 모델이 primaryMs 안에 응답하지 않거나 429면, 쉬지 않는 다음 모델로 같은 요청을 한 번 더 */
+  /* ④ 생성: 토큰 16개, 생각 최소. 첫 모델이 primaryMs 안에 응답하지 않거나 429면, 쉬지 않는 다음 모델로 같은 요청을 한 번 더.
+     호출 예산을 아끼려고 한 번의 테스트에서 모델당 생성 요청은 1회만 보낸다(생각 설정 400이어도 다시 보내지 않고 다음부터 빼고 보낸다). */
   set(gen, 'run', `${useModel}에 짧은 요청을 보내는 중…`);
   const attempt = async (name, limitMs) => {
     const level = thinkingLevelFor(name, 'minimal'); // 모델이 받는 가장 낮은 단계 (3.8은 minimal 불가 → low)
     const send = async (withThinking) => {
       await waitCallGap();
       mi(name).calls += 1;
+      recordCall(name); // 호출 예산: 연결 테스트의 생성 요청도 센다
       const r = await probe(`${API_BASE}/${name}:generateContent`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
@@ -833,14 +891,12 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
     };
     const desc = (withThinking) => `${withThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=16`;
     const useThinking = !noThinkingConfig.has(name);
-    let r = await send(useThinking);
-    let spent = r.ms; // 3초 간격 대기는 빼고, 요청 자체에 걸린 시간만 더한다
+    const r = await send(useThinking);
+    const spent = r.ms; // 3초 간격 대기는 빼고, 요청 자체에 걸린 시간만 더한다
     noteDiagError(r, '연결 진단 ④ 생성', name, desc(useThinking));
     if (useThinking && r.reached && r.status === 400 && /thinking/i.test(String(r.body?.error?.message ?? ''))) {
-      noThinkingConfig.add(name); // 이 모델이 생각 설정을 받지 않으면 빼고 한 번 더
-      r = await send(false);
-      spent += r.ms;
-      noteDiagError(r, '연결 진단 ④ 생성(설정 빼고 재시도)', name, desc(false));
+      noThinkingConfig.add(name); // 이 모델은 생각 설정을 받지 않는다 → 다음 요청부터 빼고 보낸다(이번 테스트에서는 다시 보내지 않음)
+      r.thinkingRejected = true;
     }
     return { r, ms: spent };
   };
@@ -849,10 +905,14 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
 
   const first = await attempt(useModel, second ? primaryMs : generateMs);
   const r4 = first.r;
+  if (r4.thinkingRejected) {
+    set(gen, 'warn', `${useModel}이(가) 생각(thinking) 설정을 받지 않았어요 (HTTP 400). 키·모델·연결은 정상이고, 다음 요청부터 설정을 빼고 보내요.\n호출 예산을 아끼려고 이번 테스트에서는 다시 보내지 않았어요.${serverLine(r4)}`, first.ms);
+    return finish('연결은 돼요. 생각 설정만 빼고 보내도록 바꿨어요.', []);
+  }
   const genMs = first.ms;
   const firstTimedOut = !r4.reached && r4.kind === 'timeout';
   const first429 = r4.reached && r4.status === 429;
-  if (second && (firstTimedOut || first429)) {
+  if (second && (firstTimedOut || first429) && !blockReason(second)) {
     const head = firstTimedOut ? `${useModel}: ${sec(primaryMs)} 안에 응답이 없었어요 (시간 초과, 30초 쉼)` : `${useModel}: ${failText(r4)} → 쉬는 중으로 표시`;
     set(gen, 'run', `${head}. ${second}로 같은 요청을 다시 보내는 중…`, first.ms);
     const next = await attempt(second, generateMs);

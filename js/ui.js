@@ -8,8 +8,9 @@ import {
 } from './emotion.js';
 import {
   loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE, testConnection,
-  getApiErrors, clearApiErrors, getCallStats, getModelStats,
+  getApiErrors, clearApiErrors, getCallStats, getModelStats, getBudgetRows, remainingCallsToday, isBudgetLow,
 } from './chat.js';
+import { loadSaveMode, storeSaveMode, RPM_LIMIT, RPD_LIMIT, LOW_BUDGET } from './quota.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
 import { analyzeMessage, applyReplyTextEmotion, textArousal, FACE_WINDOW_MS } from './textemotion.js';
 import { choosePersona } from './persona.js';
@@ -369,6 +370,7 @@ function put(key, value, apply) {
 function renderTick() {
   put('callStats', JSON.stringify(getCallStats()), renderCallStats); // 호출 수가 바뀔 때만 다시 그린다
   put('modelStats', modelStatsKey(), renderModelStats);
+  put('budget', budgetKey(), renderBudget);
   renderCamera();
   renderEmotion();
   renderMap();
@@ -654,8 +656,9 @@ function renderIncongruenceAlert() {
 let caseRunning = false;
 function initIncongruenceDev() {
   const save = $('save-calls');
+  state.app.saveCalls = loadSaveMode(); // 새로고침해도 유지 (localStorage mw_save_calls)
   save.checked = state.app.saveCalls;
-  save.addEventListener('change', () => { state.app.saveCalls = save.checked; });
+  save.addEventListener('change', () => { state.app.saveCalls = save.checked; storeSaveMode(save.checked); renderBudget(); });
   const force = $('force-offline');
   force.checked = state.app.forceOffline;
   force.addEventListener('change', () => { state.app.forceOffline = force.checked; });
@@ -709,6 +712,10 @@ function initChat() {
     const btn = $('conn-test');
     const out = $('conn-result');
     if (Date.now() < connLockedUntil) return;
+    // 연결 테스트도 생성 요청(모델당 최대 1회, 보통 1회)을 써서 호출 예산이 줄어든다. 남은 횟수가 적으면 먼저 묻는다
+    const left = remainingCallsToday();
+    if (left <= LOW_BUDGET && left > 0
+      && !window.confirm(`오늘 남은 AI 호출이 약 ${left}회예요(이 브라우저 기준).\n연결 테스트는 생성 요청을 1회(첫 모델이 안 되면 2회) 써요. 계속할까요?`)) return;
     connLockedUntil = Date.now() + CONN_TEST_LOCK_MS; // 한 번 누르면 15초 동안 다시 누를 수 없다(한도 보호)
     btn.disabled = true;
     $('conn-next').hidden = true;
@@ -801,6 +808,40 @@ function renderModelStats() {
   }));
   const c = getCallStats();
   $('model-stats-total').textContent = `이번 세션 총 요청 ${c.total}회 (답변·요약 ${c.generate}회, 연결 진단 ${c.diagnose}회) · 429 ${c.quota429}회`;
+}
+
+// AI 호출 예산 (js/quota.js): 개발용 패널에는 모델별 오늘·지난 1분 사용과 쉬는 시간, 구름이 카드에는 오늘 남은 횟수만
+const leftSec = (ms) => `${Math.ceil(ms / 1000)}초`;
+function budgetLine(r) {
+  let status = '사용 가능';
+  if (r.block === 'day') status = '오늘은 쉬는 중 (태평양 시간 자정에 초기화)';
+  else if (r.block === 'minute') {
+    const wait = Math.max(r.minuteWaitMs, r.restLeftMs === Infinity ? 0 : r.restLeftMs);
+    status = `쉬는 중 · 남은 ${leftSec(wait)}`;
+  }
+  return `${r.model} — 오늘 ${r.dayUsed}/${RPD_LIMIT} · 지난 1분 ${r.minuteUsed}/${RPM_LIMIT} · ${status}`;
+}
+function budgetKey() {
+  return JSON.stringify([state.app.saveCalls, getBudgetRows().map(budgetLine)]);
+}
+function renderBudget() {
+  const rows = getBudgetRows();
+  const dev = $('budget-dev');
+  if (dev) {
+    dev.replaceChildren(...rows.map((r) => {
+      const li = document.createElement('li');
+      li.textContent = budgetLine(r);
+      if (r.block) li.className = 'is-blocked';
+      return li;
+    }));
+  }
+  const chat = $('budget-chat');
+  if (chat) {
+    chat.textContent = state.app.saveCalls
+      ? 'AI 호출 절약 모드라 AI를 부르지 않아요.'
+      : `오늘 남은 AI 호출 약 ${remainingCallsToday()}회(이 브라우저 기준)`;
+    chat.classList.toggle('is-low', !state.app.saveCalls && isBudgetLow());
+  }
 }
 
 // 이번 세션 Gemini 호출 수·429 횟수 (chat.js가 센다, 메모리에만)

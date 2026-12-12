@@ -9,7 +9,7 @@
 | # | 주소 | 누가 | 용도 | 보내는 내용 | 막았나 |
 |---|---|---|---|---|---|
 | 1 | `https://generativelanguage.googleapis.com/v1beta/models/{모델}:generateContent` (POST) | 앱 `js/chat.js` | 구름이 답변, 마음 이름 붙이기 요약, 연결 진단 ④ | 동적 System Prompt(감정 이름·V·A·날씨 같은 숫자 변수), 사용자가 쓴 글, 최근 대화. 마음 이름 붙이기에서는 "구름이에게 정리 받기"를 눌렀을 때만 상황·생각 글과 고른 감정 이름. 키는 `x-goog-api-key` 헤더. **영상·이미지·랜드마크 좌표는 넣지 않음**(코드 확인) | 허용 |
-| 2 | `https://generativelanguage.googleapis.com/v1beta/models?pageSize=…`, `…/models/{모델}` (GET) | 앱 `js/chat.js` 연결 진단 ①②③ | 서버 도달·키·모델 확인 | 본문 없음, 키 헤더만 | 허용 |
+| 2 | `https://generativelanguage.googleapis.com/v1beta/models?pageSize=…`, `…/models/{모델}` (GET) | 앱 `js/chat.js` 연결 진단 ①②③ | 서버 도달·키·모델 확인, ③에서 모델 목록(최대 3쪽)으로 Gemini 4 Hydrogen 이름 확인 | 본문 없음, 키 헤더만 | 허용 |
 | 3 | `https://generativelanguage.googleapis.com/` (GET, no-cors) | 앱 `js/chat.js` 연결 진단 ① 실패 시에만 | CORS 차단과 네트워크 단절 구분 | 본문·키 없음 | 허용 |
 | 4 | `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs` | 앱 `js/vision.js` (동적 import) | MediaPipe 라이브러리 내려받기 | 없음(내려받기만) | 스크립트라 connect-src 대상 아님 (허용) |
 | 5 | `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm/vision_wasm_internal.js` | MediaPipe (`<script>` 태그로 삽입) | wasm 로더 | 없음 | 스크립트라 connect-src 대상 아님 (허용) |
@@ -54,3 +54,7 @@ connect-src 'self' https://generativelanguage.googleapis.com
 - wasm 바이너리(약 15MB) 내부 코드는 문자열만 검색했다. wasm 안에서 직접 네트워크를 쓰는 코드는 보통 JS 쪽(`fetch`)을 거치므로 위 JS 검사로 대부분 잡히지만, wasm 내부 동작 전체를 확인한 것은 아니다.
 - 로거 protobuf의 일부 칸(오류 카운터 2개, 빈 문자열 칸 3개)의 정확한 의미는 압축된 코드라 확인하지 못했다. 숫자·빈 문자열만 들어가는 것은 확인했다.
 - 메타 CSP는 `<meta>` 태그 뒤에 불러오는 자원부터 적용된다. 그래서 `<head>` 맨 앞(문자 인코딩 바로 뒤)에 두었다.
+
+## 5. 무료 API 한도와 호출 예산 (8단계 보정, 2026-12-12)
+
+무료 API 한도(RPM 5, RPD 20) 때문에 호출 예산 관리와 오프라인 폴백을 설계했다. 사용자가 AI Studio "비율 제한" 페이지에서 무료 등급 한도가 모델당 분당 5회·하루 20회이고 일일 한도가 태평양 시간 자정에 초기화된다는 것을 확인했고, 이 숫자로는 시연·테스트 중 한도를 넘기기 쉽다. 그래서 `js/quota.js`가 모델별로 지난 60초 요청 수(상한 4회)와 오늘 요청 수(상한 18회, 날짜는 America/Los_Angeles 기준)를 세고, 여유가 있는 모델만 부르며, 여유가 없으면 Gemini를 부르지 않고 미리 쓴 오프라인 답변·템플릿 정리로 이어 간다(안내: "오늘 무료 AI 호출 한도를 거의 다 썼어요. 오프라인 모드로 이어 갈게요" / "잠깐 쉬어 갈게요"). 429(일일 한도)를 받으면 그 모델의 오늘 카운터를 바로 상한으로 올린다. 윤리 측면에서는 localStorage에 모델 이름·날짜·횟수만 저장하고 키·글 내용·시각 기록은 저장하지 않으며, 한도 때문에 AI가 빠져도 위기 안내(109·1577-0199)와 공감 우선 답변은 오프라인 경로에서 그대로 동작하게 했다. 카운터는 이 브라우저의 요청만 세므로 다른 기기에서 같은 키를 쓰면 실제 사용량과 다를 수 있다.

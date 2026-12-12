@@ -1,6 +1,7 @@
 // 감정 사전 단어 72개 (8단계, 8단계 보정에서 36 → 72)
 // source 'user': 사용자가 notes/emotion_words.md에 직접 작성한 36개(사분면별 9개). 문장을 고치지 않고 그대로 옮겼다.
-// source 'ai-draft': AI가 쓴 초안 36개(사분면별 9개), 사용자 검토 필요. md의 "추가 단어 (AI 초안, 사용자 검토 필요)" 섹션.
+// source 'ai-draft': AI가 쓴 초안 36개(사분면별 9개). md의 "추가 단어 (AI 초안 → 사용자 검토 완료)" 섹션.
+// reviewed: 72개 모두 true — 사용자가 단어·정의 72개를 모두 검토하고 통과시켰다(2026-12-12). source는 누가 처음 썼는지 기록으로 남긴다.
 // V-A 좌표(WORD_VA): 72개 모두 AI 초안, 사용자 검토 필요. js/emotion.js VA_COORDS와 같은 스케일(-1~1)이고,
 //   기본 좌표 기쁨(0.8, 0.5) / 슬픔(−0.7, −0.4) / 화남(−0.7, 0.6) / 두려움(−0.6, 0.7) / 평온(0.1, −0.3)을 기준으로
 //   사분면 안(원 반지름 1 이내, 안개 영역 0.15 밖), 서로 0.09 이상 떨어지게 놓았다. 이유는 notes/emotion_words.md 맨 아래 "V-A 좌표 초안".
@@ -170,7 +171,7 @@ export const WORD_VA = {
 };
 
 export const EMOTION_WORDS = RAW.map(([word, definition, quadrant, source]) => ({
-  word, definition, quadrant, source, valence: WORD_VA[word][0], arousal: WORD_VA[word][1],
+  word, definition, quadrant, source, reviewed: true, valence: WORD_VA[word][0], arousal: WORD_VA[word][1],
 }));
 
 export const WORDS_BY_NAME = Object.fromEntries(EMOTION_WORDS.map((w) => [w.word, w]));

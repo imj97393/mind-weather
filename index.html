@@ -195,6 +195,7 @@
             <button type="submit" class="btn btn--primary btn--small" id="chat-send">보내기</button>
           </form>
           <p class="privacy-note">🔒 표정은 내 컴퓨터에서만 처리되고, AI에는 계산된 숫자(감정·쾌/각성)와 입력한 글만 전송돼요.</p>
+          <p class="budget-note" id="budget-chat" aria-live="polite"></p>
           <details class="signals" id="signals">
             <summary>이번 답변에 쓰인 감정 신호</summary>
             <p class="signals-empty" id="signals-empty">아직 보낸 메시지가 없어요.</p>
@@ -262,8 +263,13 @@
 
       <details class="dev-panel">
         <summary>개발용: AI 호출 관리 (모델 순환 · 절약 모드)</summary>
-        <label class="check"><input type="checkbox" id="save-calls"> AI 호출 절약 모드 — 켜면 구름이 채팅과 감정 사전 정리를 Gemini 대신 오프라인 답변·템플릿으로만 처리해요 (테스트·시연 연습 중 한도 보존용, 기본 꺼짐)</label>
-        <p class="sim-help">메시지 하나에 요청은 평소 1회, 최대 2회(첫 시도 12초 + 두 번째 8초, 합계 20초)예요. 마지막으로 성공한 모델을 먼저 시도하고, 쉬는 중인 모델은 건너뛰어요. 두 모델을 동시에 부르지 않아요. 새로고침하면 아래 기록과 쉬는 상태가 모두 초기화돼요.</p>
+        <label class="check"><input type="checkbox" id="save-calls"> AI 호출 절약 모드 — 켜면 구름이 채팅과 감정 사전 정리를 Gemini 대신 오프라인 답변·템플릿으로만 처리해요 (테스트·시연 연습 중 한도 보존용, 기본 꺼짐, 이 브라우저에 기억돼요)</label>
+        <p class="sim-help">메시지 하나에 요청은 평소 1회, 최대 2회(첫 시도 12초 + 두 번째 8초, 합계 20초)예요. 마지막으로 성공한 모델을 먼저 시도하고, 쉬는 중이거나 호출 예산이 없는 모델은 건너뛰어요. 두 모델을 동시에 부르지 않아요. 새로고침하면 아래 표의 기록과 쉬는 상태는 초기화되지만, 오늘 사용 횟수(호출 예산)는 이 브라우저에 남아요.</p>
+        <div class="budget-dev">
+          <b>AI 호출 예산</b>
+          <p class="sim-help">무료 등급 한도는 모델당 분당 5회·하루 20회예요(일일 한도는 태평양 시간 자정, 한국 시간 오후 4~5시에 초기화). 여유를 두고 분당 4회·하루 18회에서 멈추고 오프라인으로 답해요. 이 브라우저에서 보낸 요청만 세요.</p>
+          <ul class="budget-list" id="budget-dev"></ul>
+        </div>
         <div class="effect-scroll">
           <table class="effect-table model-stats">
             <thead><tr><th scope="col">모델</th><th scope="col">상태</th><th scope="col">호출</th><th scope="col">성공</th><th scope="col">429</th><th scope="col">마지막 응답</th><th scope="col">마지막 429 (한도 종류 · quotaId · retryDelay)</th></tr></thead>
@@ -342,7 +348,6 @@
               <p class="sim-help" id="dict-count" aria-live="polite"></p>
               <div class="label-words" id="dict-words"></div>
               <p class="dict-empty" id="dict-empty" hidden>비슷한 감정을 찾지 못했어요. 다른 말로 검색해 보세요</p>
-              <p class="sim-help dict-draft-note">일부 단어는 AI가 초안을 쓰고 직접 검토한 것이에요 (<span class="draft-badge">초안</span> 표시).</p>
             </section>
 
             <!-- ② 상황 떠올리기 -->
@@ -373,6 +378,7 @@
                 <button type="button" class="btn btn--ghost btn--small" data-label-back>← 단어 목록으로 돌아가기</button>
                 <button type="button" class="btn btn--ghost btn--small" id="label-finish-local">AI 없이 정리하기</button>
                 <button type="button" class="btn btn--primary btn--small" id="label-finish-ai">구름이에게 정리 받기</button>
+                <span class="budget-inline" id="label-ai-budget" aria-live="polite"></span>
               </div>
             </section>
 
