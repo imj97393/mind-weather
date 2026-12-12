@@ -63,5 +63,6 @@ export const state = {
     weatherAuto: true,         // 개발용: true면 배경이 state.emotion.weather를 따르고, false면 manualWeather로 고정
     manualWeather: 'fog',      // 개발용 수동 날씨
     forceOffline: false,       // 개발용: true면 Gemini를 부르지 않고 사전·오프라인 답변만 쓴다
+    saveCalls: false,          // 개발용 "AI 호출 절약 모드": true면 구름이 채팅·감정 사전 정리가 Gemini 대신 오프라인 답변·템플릿 (한도 보존용, 기본 꺼짐)
   },
 };

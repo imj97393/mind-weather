@@ -8,13 +8,13 @@ import {
 } from './emotion.js';
 import {
   loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE, testConnection,
-  getApiErrors, clearApiErrors, getCallStats,
+  getApiErrors, clearApiErrors, getCallStats, getModelStats,
 } from './chat.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
 import { analyzeMessage, applyReplyTextEmotion, textArousal, FACE_WINDOW_MS } from './textemotion.js';
 import { choosePersona } from './persona.js';
 import { recordEvent, EVENT, showJournal, resetJournal } from './timeline.js';
-import { focusAffectLabel } from './affectlabel.js';
+import { focusDictionary } from './dictionary.js';
 
 const CONSENT_KEY = 'mw_consent';
 const WEATHERS = Object.keys(WEATHER_NAMES);
@@ -368,6 +368,7 @@ function put(key, value, apply) {
 
 function renderTick() {
   put('callStats', JSON.stringify(getCallStats()), renderCallStats); // 호출 수가 바뀔 때만 다시 그린다
+  put('modelStats', modelStatsKey(), renderModelStats);
   renderCamera();
   renderEmotion();
   renderMap();
@@ -652,6 +653,9 @@ function renderIncongruenceAlert() {
 /* ---------- 개발용: 오프라인 강제 + 불일치 시뮬레이션 ---------- */
 let caseRunning = false;
 function initIncongruenceDev() {
+  const save = $('save-calls');
+  save.checked = state.app.saveCalls;
+  save.addEventListener('change', () => { state.app.saveCalls = save.checked; });
   const force = $('force-offline');
   force.checked = state.app.forceOffline;
   force.addEventListener('change', () => { state.app.forceOffline = force.checked; });
@@ -678,10 +682,10 @@ function initIncongruenceDev() {
    화면만 다룬다. 프롬프트·API 호출은 chat.js / persona.js. API 키는 여기서 읽거나 보여 주지 않는다. */
 const TOOL_NAMES = { breathing: '호흡 가이드', affectLabel: '마음 이름 붙이기', music: '음악 분위기', cheer: '응원 문구' };
 
-// 감정 사전의 "마음 이름 붙이기" 카드 열기 (구름이 제안 버튼, 날씨 카드 바로가기)
+// 감정 사전 탭을 열고 검색창에 포커스 (구름이 제안 버튼, 날씨 카드 바로가기)
 export function openAffectLabel() {
   setMode('dictionary');
-  focusAffectLabel();
+  focusDictionary();
 }
 let chatBusy = false;
 let shownPersona = null;
@@ -764,6 +768,39 @@ function lockConnButton() {
   };
   paint();
   connLockTimer = setInterval(paint, 500);
+}
+
+// 모델별 호출 관리 표 (chat.js가 센다, 메모리에만). 쉬는 중 남은 시간이 1초마다 바뀌므로 renderTick에서 바뀔 때만 다시 그린다
+const fmtSec = (ms) => (ms === null || ms === undefined ? '—' : `${(ms / 1000).toFixed(1)}초`);
+function restLabel(m) {
+  if (m.restLeftMs === Infinity) return '오늘 한도 소진 (내일 다시 시도해 주세요)';
+  if (m.restLeftMs > 0) return `쉬는 중 ${Math.ceil(m.restLeftMs / 1000)}초 (${{ minute: '분당 한도', timeout: '시간 초과', day: '일일 한도' }[m.restReason] ?? m.restReason})`;
+  return m.preferred ? '사용 가능 · 다음에 먼저 시도' : '사용 가능';
+}
+function quotaLabel(q) {
+  if (!q) return '—';
+  const kind = q.kind === 'day' ? '일일 한도' : `분당 한도${q.guessed ? '(추정)' : ''}`;
+  return `${kind}${q.quotaId ? ` · ${q.quotaId}` : ''}${q.retryDelayMs !== null && q.retryDelayMs !== undefined ? ` · retryDelay ${Math.round(q.retryDelayMs / 1000)}초` : ''}`;
+}
+function modelStatsKey() {
+  const rows = getModelStats();
+  return JSON.stringify(rows.map((m) => [m.calls, m.success, m.quota429, m.lastMs, m.restLeftMs === Infinity ? 'inf' : Math.ceil(m.restLeftMs / 1000), m.preferred, m.last429?.quotaId, m.last429?.kind]));
+}
+function renderModelStats() {
+  const body = $('model-stats-body');
+  if (!body) return;
+  body.replaceChildren(...getModelStats().map((m) => {
+    const tr = document.createElement('tr');
+    for (const v of [m.model, restLabel(m), m.calls, m.success, m.quota429, fmtSec(m.lastMs), quotaLabel(m.last429)]) {
+      const td = document.createElement('td');
+      td.textContent = String(v);
+      tr.append(td);
+    }
+    if (m.restLeftMs > 0) tr.className = 'is-resting';
+    return tr;
+  }));
+  const c = getCallStats();
+  $('model-stats-total').textContent = `이번 세션 총 요청 ${c.total}회 (답변·요약 ${c.generate}회, 연결 진단 ${c.diagnose}회) · 429 ${c.quota429}회`;
 }
 
 // 이번 세션 Gemini 호출 수·429 횟수 (chat.js가 센다, 메모리에만)

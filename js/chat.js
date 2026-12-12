@@ -7,21 +7,31 @@ import { state } from './state.js';
 import { hasCrisisSignal, CRISIS_MESSAGE } from './crisis.js';
 
 /* ==================== 설정 상수 ==================== */
-// 모델 이름은 이 상수로만 관리한다. 2026-12-12 공식 문서(ai.google.dev → aistudio.google.com/docs/models)에서 확인.
-// 사용자 결정(2026-12-12): 연결 테스트에서 3.8-flash의 응답이 느려서 3.6-flash를 기본으로, 3.8-flash를 예비로 쓴다.
-export const GEMINI_MODEL = 'gemini-3.6-flash';    // 기본
-export const FALLBACK_MODEL = 'gemini-3.8-flash';  // 예비
+// 모델 목록은 이 배열 하나로 관리한다(우선순위 순). 2026-12-12 공식 문서(aistudio.google.com/docs/models)에서 이름 확인.
+// 사용자 결정: 3.8-flash가 느려서 3.6-flash를 앞에 둔다. 메시지마다 "마지막으로 성공한 모델"을 먼저 시도하고, 쉬는 중인 모델은 건너뛴다.
+// Flash-Lite(gemini-3.5-flash-lite 등, Stable)는 공식 문서에서 무료 등급 한도가 더 넉넉하다는 숫자를 확인하지 못해 넣지 않았다
+// (모델별 한도표는 로그인해야 보이는 aistudio.google.com/rate-limit에만 있음, 2026-12-12 확인).
+export const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-3.8-flash'];
+export const GEMINI_MODEL = GEMINI_MODELS[0];    // 진단·표시용 별칭(첫 번째 후보)
+export const FALLBACK_MODEL = GEMINI_MODELS[1];  // 진단·표시용 별칭(두 번째 후보)
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const HISTORY_TURNS = 6;          // 최근 대화 6턴(사용자·구름이 한 쌍 = 1턴)을 함께 보낸다
-const REQUEST_TIMEOUT_MS = 25000; // 요청 한 번의 대기 시간
-const RETRY_DELAYS_MS = [1000, 2000]; // 500/503이면 1초, 2초 쉬고 최대 2번 다시 시도 (429는 같은 모델로 다시 보내지 않는다)
-const RETRY_STATUS = [500, 503];
-const QUOTA_MAX_WAIT_MS = 10000;  // 429일 때 서버가 알려 준 대기(retryDelay / Retry-After)를 따르되 최대 10초
-const QUOTA_TEXT = '요청이 많아서 잠깐 쉬어 가요(한도).';
+const REQUEST_TIMEOUT_MS = 25000; // 기본 대기(진단 밖에서는 아래 메시지 예산이 우선)
+// 메시지 하나의 요청 규칙 (8단계 보정): 평소 1회, 최대 2회. 첫 시도 12초, 두 번째 8초, 합계 20초. 두 모델을 동시에 부르지 않는다.
+const MAX_REQUESTS_PER_MESSAGE = 2;
+const FIRST_TRY_MS = 12000;
+const SECOND_TRY_MS = 8000;
+const MESSAGE_BUDGET_MS = 20000;
+// 쉬는 시간: 분당 한도면 retryDelay(없으면 60초), 연속 429면 2분 → 5분 → 10분(최대). 일일 한도면 이번 세션 내내. 시간 초과면 30초.
+const MINUTE_REST_DEFAULT_MS = 60000;
+const MINUTE_REST_STEPS_MS = [null, 2 * 60000, 5 * 60000, 10 * 60000];
+const MAX_REST_MS = 10 * 60000;
+const TIMEOUT_REST_MS = 30000;
+const QUOTA_TEXT = '한도 때문에 잠시 쉬어 가요.';
+const DAY_TEXT = '이 모델은 오늘 한도를 다 썼어요. 내일 다시 시도해 주세요.';
 export const MIN_CALL_GAP_MS = 3000; // 생성 요청 사이 최소 간격 3초
 const CHAT_MAX_OUTPUT_TOKENS = 512;  // 구름이 답변(3문장 + JSON 몇 칸). 생각 토큰도 여기에 포함된다 (이전 1024)
 const CHAT_THINKING = 'minimal';     // 답변은 모델이 받는 가장 낮은 생각 단계로 (3.6 = minimal, 3.8 = low)
-const FALLBACK_STATUS = [404, 500, 503]; // 재시도 뒤에도 이 오류면 예비 모델로 한 번 더
 const MAX_OUTPUT_TOKENS = 1024;   // 생각(thinking) 토큰도 여기에 포함되므로 넉넉히
 const THINKING_LEVEL = 'low';     // 짧은 대화라 생각은 적게(응답 속도 우선). REST 값은 소문자(공식 문서 예시)
 
@@ -175,7 +185,7 @@ let lastNoticeKind = null;
 let noticeRepeat = 0;
 const REPEAT_NOTICES = ['이번에도 오프라인으로 답했어요.', null]; // 같은 이유가 두 번째면 짧게, 세 번째부터는 생략
 
-const ONCE_ONLY = ['nokey', 'forced']; // 키 없음 안내는 처음 한 번만
+const ONCE_ONLY = ['nokey', 'forced', 'save']; // 키 없음·강제·절약 모드 안내는 처음 한 번만
 
 function makeNotice(kind, text) {
   if (kind !== lastNoticeKind) {
@@ -251,13 +261,12 @@ function describeHttpError(status, body) {
 }
 
 /* ---------- 호출 횟수(이번 세션, 메모리)와 생성 요청 간격 ---------- */
-// lastMs: 마지막 구름이 답변의 체감 시간(3초 간격 대기·재시도 포함), lastFetchMs: 마지막 생성 요청 하나의 서버 응답 시간
+// lastMs: 마지막 구름이 답변의 체감 시간(3초 간격 대기·두 번째 시도 포함), lastFetchMs: 마지막 생성 요청 하나의 서버 응답 시간
 const callStats = { total: 0, generate: 0, diagnose: 0, quota429: 0, lastMs: null, lastFetchMs: null };
 export function getCallStats() { return { ...callStats }; }
-function countCall(kind, status) {
+function countCall(kind) {
   callStats.total += 1;
   callStats[kind] += 1;
-  if (status === 429) callStats.quota429 += 1;
 }
 let lastGenerateAt = -Infinity;
 // 생성 요청(generateContent)을 보내기 전에 부른다: 앞 요청을 보낸 지 3초가 안 됐으면 남은 시간만큼 기다린다
@@ -265,6 +274,96 @@ async function waitCallGap() {
   const wait = lastGenerateAt + MIN_CALL_GAP_MS - performance.now();
   if (wait > 0) await sleep(wait);
   lastGenerateAt = performance.now();
+}
+
+/* ---------- 모델별 상태 (이 탭 메모리, 새로고침하면 초기화) ---------- */
+const modelInfo = {};
+function mi(model) {
+  modelInfo[model] ??= { calls: 0, success: 0, quota429: 0, lastMs: null, restUntil: 0, restReason: null, consecutive429: 0, last429: null };
+  return modelInfo[model];
+}
+GEMINI_MODELS.forEach(mi);
+let lastSuccessModel = null;
+
+export function restLeftMs(model, now = Date.now()) {
+  const r = mi(model).restUntil;
+  return r === Infinity ? Infinity : Math.max(0, r - now);
+}
+export function isResting(model, now = Date.now()) { return restLeftMs(model, now) > 0; }
+// 이번 메시지에서 시도할 순서: 마지막으로 성공한 모델 먼저, 그다음 배열 순서. 쉬는 중인 모델은 뺀다.
+export function modelOrder(now = Date.now()) {
+  const order = lastSuccessModel ? [lastSuccessModel, ...GEMINI_MODELS.filter((m) => m !== lastSuccessModel)] : [...GEMINI_MODELS];
+  return order.filter((m) => !isResting(m, now));
+}
+function restModel(model, ms, reason) {
+  const s = mi(model);
+  if (s.restUntil === Infinity) return;
+  s.restUntil = ms === Infinity ? Infinity : Math.max(s.restUntil, Date.now() + ms);
+  s.restReason = reason;
+}
+export function allModelsOutForToday() { return GEMINI_MODELS.every((m) => mi(m).restUntil === Infinity); }
+
+// 429 본문의 error.details에서 한도 정보를 읽는다(키는 들어 있지 않고, 들어 있어도 sanitize로 가린다).
+// QuotaFailure.violations[].quotaId / quotaMetric, RetryInfo.retryDelay. "PerDay"면 일일, "PerMinute"면 분당, 모르면 분당으로 취급.
+export function parseQuota(body, retryAfterHeader) {
+  const details = Array.isArray(body?.error?.details) ? body.error.details : [];
+  let quotaId = null;
+  let quotaMetric = null;
+  for (const d of details) {
+    for (const v of (Array.isArray(d?.violations) ? d.violations : [])) {
+      quotaId ??= typeof v?.quotaId === 'string' ? v.quotaId : null;
+      quotaMetric ??= typeof v?.quotaMetric === 'string' ? v.quotaMetric : null;
+    }
+  }
+  const tag = `${quotaId ?? ''} ${quotaMetric ?? ''}`;
+  const known = /PerDay/i.test(tag) ? 'day' : /PerMinute/i.test(tag) ? 'minute' : null;
+  return {
+    quotaId: quotaId ? sanitize(quotaId) : null,
+    quotaMetric: quotaMetric ? sanitize(quotaMetric) : null,
+    retryDelayMs: retryDelayMs(body, retryAfterHeader),
+    kind: known ?? 'minute',
+    guessed: !known,
+  };
+}
+
+// 429를 받은 모델을 쉬게 한다. 반환: 읽은 한도 정보
+export function noteQuota(model, body, retryAfterHeader) {
+  const s = mi(model);
+  const q = parseQuota(body, retryAfterHeader);
+  s.quota429 += 1;
+  s.consecutive429 += 1;
+  s.last429 = { ...q, at: new Date() };
+  callStats.quota429 += 1;
+  if (q.kind === 'day') {
+    restModel(model, Infinity, 'day');
+  } else {
+    const n = s.consecutive429;
+    const step = n === 1 ? (q.retryDelayMs ?? MINUTE_REST_DEFAULT_MS) : MINUTE_REST_STEPS_MS[Math.min(n - 1, MINUTE_REST_STEPS_MS.length - 1)];
+    restModel(model, Math.min(Math.max(step, q.retryDelayMs ?? 0), MAX_REST_MS), 'minute');
+  }
+  return q;
+}
+function noteTimeout(model) { restModel(model, TIMEOUT_REST_MS, 'timeout'); }
+function noteSuccess(model) {
+  const s = mi(model);
+  s.success += 1;
+  s.consecutive429 = 0;
+  lastSuccessModel = model;
+}
+
+// 테스트용: 모델별 상태를 새로고침한 것처럼 초기화
+export function _resetModelStates() {
+  for (const m of Object.keys(modelInfo)) delete modelInfo[m];
+  GEMINI_MODELS.forEach(mi);
+  lastSuccessModel = null;
+}
+
+// 개발용 패널 표: 모델별 호출 수·성공 수·429 수·마지막 응답 시간·쉬는 중 남은 시간·마지막 429 정보
+export function getModelStats(now = Date.now()) {
+  return GEMINI_MODELS.map((model) => {
+    const s = mi(model);
+    return { model, ...s, restLeftMs: restLeftMs(model, now), last429: s.last429 ? { ...s.last429 } : null, preferred: model === (modelOrder(now)[0] ?? null) };
+  });
 }
 
 // 429 응답에서 기다릴 시간(ms): 본문 error.details의 RetryInfo.retryDelay("7s") 또는 Retry-After 헤더(초). 없으면 null
@@ -277,56 +376,64 @@ export function retryDelayMs(body, retryAfterHeader) {
 }
 
 /* ---------- Gemini 호출 ---------- */
-// 보내는 것: systemInstruction(텍스트) + contents(대화 글). 다른 데이터는 넣지 않는다.
-// opts.timeoutMs: 대기 시간, opts.json: true면 JSON으로만 답하게 한다(텍스트 감정 분석용)
+// 요청을 딱 한 번 보낸다(같은 모델 재시도 없음). 보내는 것: systemInstruction(텍스트) + contents(대화 글). 다른 데이터는 넣지 않는다.
+// opts.timeoutMs: 이 요청의 대기 시간, opts.deadline: 메시지 전체 예산이 끝나는 시각(performance.now 기준), opts.json: JSON으로 답하게
 async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
-  const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
-  let body = null;
-  for (let attempt = 0; ; attempt += 1) {
-    const useThinking = !noThinkingConfig.has(model);
-    const level = thinkingLevelFor(model, opts.thinking ?? THINKING_LEVEL);
-    const maxTokens = opts.maxTokens ?? MAX_OUTPUT_TOKENS;
-    const generationConfig = {
-      maxOutputTokens: maxTokens,
-      ...(useThinking ? { thinkingConfig: { thinkingLevel: level } } : {}),
-      ...(opts.json ? { responseMimeType: 'application/json' } : {}),
-    };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let res;
-    await waitCallGap();
-    const tFetch = performance.now();
-    try {
-      res = await fetch(`${API_BASE}/${model}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig }),
-        signal: controller.signal,
-      });
-    } catch (err) {
-      if (err.name === 'AbortError') throw new ChatError('timeout', `응답이 ${Math.round(timeoutMs / 1000)}초 넘게 없었어요.`);
-      throw new ChatError('network', '인터넷 연결을 확인해 주세요.');
-    } finally {
-      clearTimeout(timer);
+  const useThinking = !noThinkingConfig.has(model);
+  const level = thinkingLevelFor(model, opts.thinking ?? THINKING_LEVEL);
+  const maxTokens = opts.maxTokens ?? MAX_OUTPUT_TOKENS;
+  const generationConfig = {
+    maxOutputTokens: maxTokens,
+    ...(useThinking ? { thinkingConfig: { thinkingLevel: level } } : {}),
+    ...(opts.json ? { responseMimeType: 'application/json' } : {}),
+  };
+  await waitCallGap();
+  let timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  if (opts.deadline) timeoutMs = Math.min(timeoutMs, opts.deadline - performance.now());
+  if (timeoutMs < 500) throw new ChatError('timeout', '시간이 모자라 보내지 않았어요.');
+
+  const s = mi(model);
+  s.calls += 1;
+  countCall('generate');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const tFetch = performance.now();
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      s.lastMs = Math.round(performance.now() - tFetch);
+      noteTimeout(model); // 시간 초과가 난 모델은 30초 쉰다
+      throw new ChatError('timeout', `응답이 ${Math.round(timeoutMs / 1000)}초 넘게 없었어요.`);
     }
+    throw new ChatError('network', '인터넷 연결을 확인해 주세요.');
+  } finally {
+    clearTimeout(timer);
+  }
 
-    countCall('generate', res.status);
-    body = null;
-    try { body = await res.json(); } catch { /* 본문이 JSON이 아닐 수 있다 */ }
-    callStats.lastFetchMs = Math.round(performance.now() - tFetch);
-    if (res.ok) break;
-
+  let body = null;
+  try { body = await res.json(); } catch { /* 본문이 JSON이 아닐 수 있다 */ }
+  const ms = Math.round(performance.now() - tFetch);
+  callStats.lastFetchMs = ms;
+  s.lastMs = ms;
+  if (!res.ok) {
     logApiError({
       where: opts.label ?? '구름이 답변', model, status: res.status, body,
       settings: `${useThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=${maxTokens}${opts.json ? ', JSON 모드' : ''}`,
     });
-    // 이 모델이 생각 설정을 받지 않으면(400, 메시지에 thinking) 설정을 빼고 한 번만 다시 보내고, 이후로도 이 모델에는 빼고 보낸다
-    if (res.status === 400 && useThinking && attempt === 0 && /thinking/i.test(String(body?.error?.message ?? ''))) {
+    // 이 모델이 생각 설정을 받지 않으면(400, 메시지에 thinking) 기억해 두고, 부른 쪽이 같은 모델로 한 번 더 보낸다(요청 수에 포함)
+    if (res.status === 400 && useThinking && /thinking/i.test(String(body?.error?.message ?? ''))) {
       noThinkingConfig.add(model);
-      continue;
+      throw new ChatError('thinking', '생각 설정을 빼고 다시 보내요.', 400);
     }
     const err = describeHttpError(res.status, body);
-    if (res.status === 429) err.retryMs = retryDelayMs(body, res.headers?.get?.('retry-after'));
+    if (res.status === 429) err.quota = noteQuota(model, body, res.headers?.get?.('retry-after'));
     throw err;
   }
 
@@ -342,50 +449,55 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
   if (!text) {
     throw new ChatError('empty', cand?.finishReason === 'MAX_TOKENS' ? '답이 길어져 끊겼어요.' : '빈 답이 왔어요.');
   }
+  noteSuccess(model);
   return text;
 }
 
-// 다른 모듈(textemotion.js)이 같은 모델 호출을 재사용하는 입구: 기본 모델에 한 번만(재시도·예비 모델 없음).
-// 키가 없거나 오프라인 강제면 보내지 않고 오류를 던진다. 반환: 답 텍스트
-export async function requestGeminiOnce(systemPrompt, userText, { timeoutMs = REQUEST_TIMEOUT_MS, json = false, label = 'Gemini 요청', thinking, maxTokens } = {}) {
+// 다른 모듈(마음 이름 붙이기 요약)이 쓰는 입구: 구름이 답변과 같은 모델 순환·쉬기·예산 규칙(최대 2회, 합계 20초).
+// 키가 없거나 오프라인 강제·절약 모드면 보내지 않고 오류를 던진다. 반환: 답 텍스트
+export async function requestGeminiOnce(systemPrompt, userText, { json = false, label = 'Gemini 요청', thinking, maxTokens } = {}) {
   if (isOfflineForced()) throw new ChatError('forced', '오프라인 강제(개발용)라 보내지 않았어요.');
+  if (isSaveMode()) throw new ChatError('save', 'AI 호출 절약 모드라 보내지 않았어요.');
   const apiKey = loadApiKey();
   if (!apiKey) throw new ChatError('nokey', '키가 없어 보내지 않았어요.');
-  return callOnce(GEMINI_MODEL, apiKey, systemPrompt, [{ role: 'user', parts: [{ text: userText }] }], { timeoutMs, json, label, thinking, maxTokens });
+  const { text } = await callGemini(apiKey, systemPrompt, [{ role: 'user', parts: [{ text: userText }] }], { json, label, thinking, maxTokens });
+  return text;
 }
 
+// 개발용 "AI 호출 절약 모드": 켜면 구름이 채팅과 마음 이름 붙이기 요약이 Gemini를 부르지 않는다(기본 꺼짐)
+export function isSaveMode() { return !!state.app.saveCalls; }
 export function isOfflineForced() { return !!state.app.forceOffline; }
 
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
-// 기본 모델: 429/500/503이면 1초·2초 쉬고 최대 2번 재시도 → 그래도 404/500/503이면 예비 모델로 한 번 더
-// 기본 모델: 500/503이면 1초·2초 쉬고 최대 2번 재시도 → 그래도 404/500/503이면 예비 모델로 한 번 더.
-// 429(한도): 같은 모델로 다시 보내지 않는다. 서버가 알려 준 대기를 최대 10초만 기다린 뒤 예비 모델을 한 번만 시도하고,
-//           그것도 실패하면 오류(quota)를 던져 오프라인 답변으로 이어 가게 한다.
+// 모델 순환: 쉬지 않는 모델을 순서대로 하나씩(동시에 부르지 않음). 평소 1회, 최대 2회. 첫 시도 12초, 두 번째 8초, 합계 20초.
+// 429 → 그 모델은 쉬는 중(분당/일일) → 다음 모델. 시간 초과 → 30초 쉼 → 다음 모델. 404·5xx·빈 답 → 다음 모델.
+// 키·요청 형식·네트워크 문제는 모델을 바꿔도 같으니 바로 멈춘다. 모든 모델이 쉬는 중이면 요청 없이 'resting'.
+function restingError() {
+  return new ChatError('resting', allModelsOutForToday() ? '모든 모델이 오늘 한도를 다 썼어요. 내일 다시 시도해 주세요.' : QUOTA_TEXT);
+}
 async function callGemini(apiKey, systemPrompt, contents, opts = {}) {
-  let lastErr;
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+  const order = modelOrder();
+  if (!order.length) throw restingError();
+  const deadline = performance.now() + MESSAGE_BUDGET_MS;
+  const limits = [FIRST_TRY_MS, SECOND_TRY_MS];
+  let lastErr = null;
+  let idx = 0;
+  for (let attempt = 0; attempt < MAX_REQUESTS_PER_MESSAGE && idx < order.length; attempt += 1) {
+    const model = order[idx];
     try {
-      return { text: await callOnce(GEMINI_MODEL, apiKey, systemPrompt, contents, opts), model: GEMINI_MODEL };
+      const text = await callOnce(model, apiKey, systemPrompt, contents, { ...opts, timeoutMs: limits[attempt], deadline });
+      return { text, model, attempts: attempt + 1 };
     } catch (err) {
       lastErr = err;
-      if (!RETRY_STATUS.includes(err.status) || attempt === RETRY_DELAYS_MS.length) break;
-      await sleep(RETRY_DELAYS_MS[attempt]);
+      if (!(err instanceof ChatError)) throw err;
+      if (err.kind === 'thinking') continue; // 같은 모델, 생각 설정 없이 한 번 더
+      if (['key', 'request', 'blocked', 'network'].includes(err.kind)) throw err;
+      idx += 1;
     }
   }
-  if (lastErr.status === 429) {
-    if (lastErr.retryMs) await sleep(Math.min(lastErr.retryMs, QUOTA_MAX_WAIT_MS));
-    if (!FALLBACK_MODEL || FALLBACK_MODEL === GEMINI_MODEL) throw lastErr;
-    try {
-      return { text: await callOnce(FALLBACK_MODEL, apiKey, systemPrompt, contents, opts), model: FALLBACK_MODEL };
-    } catch {
-      throw new ChatError('quota', QUOTA_TEXT, 429);
-    }
-  }
-  if (FALLBACK_MODEL && FALLBACK_STATUS.includes(lastErr.status)) {
-    return { text: await callOnce(FALLBACK_MODEL, apiKey, systemPrompt, contents, opts), model: FALLBACK_MODEL };
-  }
-  throw lastErr;
+  if (lastErr?.kind === 'quota') throw new ChatError('quota', lastErr.quota?.kind === 'day' ? DAY_TEXT : QUOTA_TEXT, 429);
+  throw lastErr ?? restingError();
 }
 
 /* ---------- 구름이 답변 JSON {reply, textEmotion, textValence, occType, suggestTool} ----------
@@ -463,11 +575,12 @@ export async function sendChat(userText) {
   };
 
   if (isOfflineForced()) return offline('오프라인 강제(개발용) → 전송하지 않음', 'forced', '오프라인 강제 모드라 미리 쓴 답으로 답해요.');
+  if (isSaveMode()) return offline('AI 호출 절약 모드 → 전송하지 않음', 'save', 'AI 호출 절약 모드라 미리 쓴 답으로 답해요.');
   if (!apiKey) return offline('API 키가 없어 전송하지 않음', 'nokey', '키가 없어 오프라인 모드로 답해요.');
 
   const t0 = performance.now();
   try {
-    const { text, model } = await callGemini(apiKey, systemPrompt, recentContents(), {
+    const { text, model, attempts } = await callGemini(apiKey, systemPrompt, recentContents(), {
       json: true, thinking: CHAT_THINKING, maxTokens: CHAT_MAX_OUTPUT_TOKENS, label: '구름이 답변',
     });
     const elapsedMs = Math.round(performance.now() - t0);
@@ -481,7 +594,8 @@ export async function sendChat(userText) {
       elapsedMs,
       format: parsed.format,
       fetchMs: callStats.lastFetchMs,
-      note: `${model === GEMINI_MODEL ? `${model}에 전송` : `${GEMINI_MODEL} 실패 → 예비 모델 ${model}에 전송`} · 서버 응답 ${(callStats.lastFetchMs / 1000).toFixed(1)}초(체감 ${(elapsedMs / 1000).toFixed(1)}초) · ${{ json: 'JSON 답', salvage: 'JSON이 잘려 답만 사용', text: 'JSON이 아니라 글 답' }[parsed.format]}`,
+      attempts,
+      note: `${model}에 전송${attempts > 1 ? ` (요청 ${attempts}번)` : ''} · 서버 응답 ${(callStats.lastFetchMs / 1000).toFixed(1)}초(체감 ${(elapsedMs / 1000).toFixed(1)}초) · ${{ json: 'JSON 답', salvage: 'JSON이 잘려 답만 사용', text: 'JSON이 아니라 글 답' }[parsed.format]}`,
     };
     lastNoticeKind = null; // 연결되면 다음 오류 안내는 다시 처음부터
     const { reply } = parsed;
@@ -519,8 +633,9 @@ async function probe(url, init, timeoutMs) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const ms = () => Math.round(performance.now() - t0);
   try {
+    countCall('diagnose');
     const res = await fetch(url, { ...init, signal: controller.signal });
-    countCall('diagnose', res.status);
+    if (res.status === 429 && !String(url).includes(':generateContent')) callStats.quota429 += 1; // 생성 요청의 429는 noteQuota()가 센다
     let body = null;
     try { body = await res.json(); } catch { /* JSON이 아닐 수 있다 */ }
     return { reached: true, status: res.status, body, ms: ms() };
@@ -538,8 +653,8 @@ async function canReachHost(timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    countCall('diagnose');
     await fetch(API_HOST_ROOT, { mode: 'no-cors', signal: controller.signal });
-    countCall('diagnose', 0);
     return true;
   } catch {
     return false;
@@ -655,12 +770,13 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   else if (r1.status === 429) set(key, 'warn', '키는 맞는데 요청 한도에 걸렸어요(HTTP 429). 잠시 뒤 다시 해 보세요.', r1.ms);
   else set(key, 'warn', `키 확인이 분명하지 않아요 (HTTP ${r1.status}${errStatus(r1)}). 서버가 바쁘거나 일시적인 문제일 수 있어요.`, r1.ms);
 
-  /* ③ 모델: 이름으로 하나씩 조회해서 generateContent 지원 여부까지 본다 */
+  /* ③ 모델: 이름으로 하나씩 조회해서 generateContent 지원 여부까지 본다. 쉬는 중인 모델은 건너뛴다 */
   set(model, 'run', '모델 이름을 확인하는 중…');
-  const names = [...new Set([GEMINI_MODEL, FALLBACK_MODEL].filter(Boolean))];
+  const restText = (n) => { const left = restLeftMs(n); return left === Infinity ? '오늘 한도를 다 써서 쉬는 중' : `쉬는 중 (남은 ${Math.ceil(left / 1000)}초)`; };
   const found = [];
   const t3 = performance.now();
-  for (const name of names) {
+  for (const name of GEMINI_MODELS) {
+    if (isResting(name)) { found.push({ name, state: 'resting', text: `${restText(name)}이라 건너뛰었어요.` }); continue; }
     const r = await probe(`${API_BASE}/${name}`, { headers }, reachMs);
     noteDiagError(r, '연결 진단 ③', name, `GET models/${name}`);
     let verdict;
@@ -672,40 +788,49 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
     else verdict = { name, state: 'unknown', text: `확인하지 못했어요 (HTTP ${r.status}).` };
     found.push(verdict);
   }
-  const label = (v, i) => `${i === 0 ? '기본' : '예비'} ${v.name}: ${v.text}`;
-  const primary = found[0];
-  const fallback = found[1];
+  const label = (v, i) => `${i + 1}순위 ${v.name}: ${v.text}`;
   const anyBad = found.some((v) => v.state === 'bad');
   let candidates = [];
   if (anyBad) candidates = await listFlashCandidates(headers, reachMs);
   const candText = candidates.length ? `\n지원하는 Flash 계열 후보: ${candidates.join(', ')}` : (anyBad ? '\n지원하는 Flash 계열 후보를 목록에서 찾지 못했어요.' : '');
   const modelMs = Math.round(performance.now() - t3);
   const detail3 = found.map(label).join('\n') + candText;
-  if (primary.state === 'ok') set(model, anyBad ? 'warn' : 'ok', detail3, modelMs);
-  else if (primary.state === 'bad' && fallback?.state === 'ok') set(model, 'warn', `${detail3}\n기본 모델이 없어 예비 모델로만 답할 수 있어요.`, modelMs);
-  else if (primary.state === 'bad') set(model, 'fail', detail3, modelMs);
-  else set(model, 'warn', detail3, modelMs);
+  const usableNames = found.filter((v) => v.state === 'ok' || v.state === 'unknown').map((v) => v.name);
+  if (found.every((v) => v.state === 'ok')) set(model, 'ok', detail3, modelMs);
+  else if (usableNames.length) set(model, 'warn', detail3, modelMs);
+  else set(model, found.some((v) => v.state === 'resting') ? 'warn' : 'fail', detail3, modelMs);
 
-  let useModel = null;
-  if (primary.state !== 'bad') useModel = primary.name;
-  else if (fallback?.state === 'ok' || fallback?.state === 'unknown') useModel = fallback.name;
-  if (!useModel) {
-    set(gen, 'skip', '쓸 수 있는 모델이 없어 건너뛰었어요.');
-    return finish('모델 이름이 맞지 않아요.', NEXT_MODEL);
+  // ④에서 쓸 순서: 구름이 답변과 같은 순서(마지막 성공 모델 먼저), 쉬는 중·없는 모델은 뺀다
+  const usable = modelOrder().filter((n) => usableNames.includes(n));
+  if (!usable.length) {
+    const allResting = found.every((v) => v.state === 'resting');
+    set(gen, 'skip', allResting ? '모든 모델이 쉬는 중이라 건너뛰었어요(요청을 보내지 않음).' : '쓸 수 있는 모델이 없어 건너뛰었어요.');
+    return finish(allResting ? (allModelsOutForToday() ? '모든 모델이 오늘 한도를 다 썼어요. 내일 다시 시도해 주세요.' : QUOTA_TEXT) : '모델 이름이 맞지 않아요.', allResting ? [] : NEXT_MODEL);
   }
+  const useModel = usable[0];
+  const second = usable[1] ?? null;
 
-  /* ④ 생성: 토큰 16개, 생각 최소. 기본 모델이 primaryMs 안에 응답하지 않으면 예비 모델로 같은 요청을 한 번 더 */
+  /* ④ 생성: 토큰 16개, 생각 최소. 첫 모델이 primaryMs 안에 응답하지 않거나 429면, 쉬지 않는 다음 모델로 같은 요청을 한 번 더 */
   set(gen, 'run', `${useModel}에 짧은 요청을 보내는 중…`);
   const attempt = async (name, limitMs) => {
     const level = thinkingLevelFor(name, 'minimal'); // 모델이 받는 가장 낮은 단계 (3.8은 minimal 불가 → low)
-    const send = async (withThinking) => { await waitCallGap(); return probe(`${API_BASE}/${name}:generateContent`, {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: '안녕' }] }],
-        generationConfig: { maxOutputTokens: 16, ...(withThinking ? { thinkingConfig: { thinkingLevel: level } } : {}) },
-      }),
-    }, limitMs); };
+    const send = async (withThinking) => {
+      await waitCallGap();
+      mi(name).calls += 1;
+      const r = await probe(`${API_BASE}/${name}:generateContent`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: '안녕' }] }],
+          generationConfig: { maxOutputTokens: 16, ...(withThinking ? { thinkingConfig: { thinkingLevel: level } } : {}) },
+        }),
+      }, limitMs);
+      mi(name).lastMs = r.ms;
+      if (!r.reached && r.kind === 'timeout') noteTimeout(name);
+      else if (r.reached && r.status === 429) r.quota = noteQuota(name, r.body, null);
+      else if (r.reached && r.status === 200) noteSuccess(name);
+      return r;
+    };
     const desc = (withThinking) => `${withThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=16`;
     const useThinking = !noThinkingConfig.has(name);
     let r = await send(useThinking);
@@ -719,22 +844,24 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
     }
     return { r, ms: spent };
   };
-  const failText = (r) => (r.reached ? `HTTP ${r.status}${errStatus(r)}로 실패했어요` : r.kind === 'timeout' ? '시간 초과' : `연결 오류(${r.errName})`);
-  const canCompare = useModel === primary.name && FALLBACK_MODEL && FALLBACK_MODEL !== useModel && fallback?.state !== 'bad';
+  const quotaText = (r) => (r.quota ? ` [${r.quota.kind === 'day' ? '일일 한도' : `분당 한도${r.quota.guessed ? '(추정)' : ''}`}${r.quota.quotaId ? ` · ${r.quota.quotaId}` : ''}${r.quota.retryDelayMs ? ` · retryDelay ${Math.round(r.quota.retryDelayMs / 1000)}초` : ''}]` : '');
+  const failText = (r) => (r.reached ? `HTTP ${r.status}${errStatus(r)}로 실패했어요${quotaText(r)}` : r.kind === 'timeout' ? '시간 초과' : `연결 오류(${r.errName})`);
 
-  const first = await attempt(useModel, canCompare ? primaryMs : generateMs);
+  const first = await attempt(useModel, second ? primaryMs : generateMs);
   const r4 = first.r;
   const genMs = first.ms;
-  if (!r4.reached && r4.kind === 'timeout' && canCompare) {
-    set(gen, 'run', `기본 ${useModel}이(가) ${sec(primaryMs)} 안에 응답하지 않았어요. 예비 ${FALLBACK_MODEL}로 같은 요청을 다시 보내는 중…`, first.ms);
-    const second = await attempt(FALLBACK_MODEL, generateMs);
-    const head = `기본 ${useModel}: ${sec(primaryMs)} 안에 응답이 없었어요 (시간 초과)`;
-    if (second.r.reached && second.r.status === 200) {
-      set(gen, 'warn', `${head}\n예비 ${FALLBACK_MODEL}: 응답했어요 (${sec(second.ms)})\n이 모델이 지금 더 빠르게 응답해요: ${FALLBACK_MODEL}`, first.ms + second.ms);
-      return finish(`지금은 예비 모델(${FALLBACK_MODEL})이 더 빠르게 응답해요.`, NEXT_GENERATE.slice(1), { model: FALLBACK_MODEL });
+  const firstTimedOut = !r4.reached && r4.kind === 'timeout';
+  const first429 = r4.reached && r4.status === 429;
+  if (second && (firstTimedOut || first429)) {
+    const head = firstTimedOut ? `${useModel}: ${sec(primaryMs)} 안에 응답이 없었어요 (시간 초과, 30초 쉼)` : `${useModel}: ${failText(r4)} → 쉬는 중으로 표시`;
+    set(gen, 'run', `${head}. ${second}로 같은 요청을 다시 보내는 중…`, first.ms);
+    const next = await attempt(second, generateMs);
+    if (next.r.reached && next.r.status === 200) {
+      set(gen, 'warn', `${head}\n${second}: 응답했어요 (${sec(next.ms)})\n이 모델이 지금 더 빠르게 응답해요: ${second}`, first.ms + next.ms);
+      return finish(`지금은 ${second}가 응답해요.`, NEXT_GENERATE.slice(1), firstTimedOut && useModel === GEMINI_MODELS[0] ? { model: second } : null);
     }
-    set(gen, 'fail', `${head}\n예비 ${FALLBACK_MODEL}: ${failText(second.r)}${second.r.reached ? '' : ` (${sec(generateMs)} 기준)`}\n기본·예비 모델 모두 응답하지 않아 네트워크 문제일 가능성이 커요.`, first.ms + second.ms);
-    return finish('기본·예비 모델 모두 응답하지 않았어요.', NEXT_NETWORK);
+    set(gen, 'fail', `${head}\n${second}: ${failText(next.r)}${next.r.reached ? '' : ` (${sec(generateMs)} 기준)`}\n두 모델 모두 응답하지 않았어요.`, first.ms + next.ms);
+    return finish(first429 || (next.r.reached && next.r.status === 429) ? QUOTA_TEXT : '두 모델 모두 응답하지 않았어요.', first429 ? NEXT_GENERATE : NEXT_NETWORK);
   }
 
   if (!r4.reached) {
@@ -745,8 +872,8 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   }
   if (r4.status === 200) {
     const hasText = (r4.body?.candidates?.[0]?.content?.parts ?? []).some((x) => typeof x.text === 'string' && x.text.trim());
-    set(gen, 'ok', `${useModel}이(가) 응답했어요.${hasText ? '' : ' (토큰을 16개로 제한해서 본문은 비었지만 생성은 됐어요.)'}${useModel === GEMINI_MODEL ? '' : ' 기본 모델이 아니라 예비 모델이에요.'}`, genMs);
-    return finish(useModel === GEMINI_MODEL ? '연결 성공: 4단계를 모두 통과했어요.' : '연결은 되지만 기본 모델이 아니라 예비 모델로 답하는 상태예요.', []);
+    set(gen, 'ok', `${useModel}이(가) 응답했어요.${hasText ? '' : ' (토큰을 16개로 제한해서 본문은 비었지만 생성은 됐어요.)'}${useModel === GEMINI_MODELS[0] ? '' : ` (1순위 ${GEMINI_MODELS[0]}: ${({ bad: '쓸 수 없는 이름이라', resting: '쉬는 중이라' })[found[0]?.state] ?? '마지막으로 성공한 모델을 먼저 시도해서'} ${useModel}로 확인)`}`, genMs);
+    return finish('연결 성공: 4단계를 모두 통과했어요.', []);
   }
   const g = r4.status;
   if ([401, 403].includes(g) || (g === 400 && /API[_ ]?key/i.test(JSON.stringify(r4.body?.error ?? '')))) {
@@ -754,7 +881,7 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
     return finish('키 문제로 보여요.', NEXT_KEY);
   }
   if (g === 404) { set(gen, 'fail', `모델을 찾지 못했어요 (HTTP 404). ${useModel} 이름을 확인해 주세요.`, genMs); return finish('모델 이름이 맞지 않아요.', NEXT_MODEL); }
-  if (g === 429) { set(gen, 'fail', '요청 한도에 걸렸어요 (HTTP 429). 키와 모델은 정상이에요.', genMs); return finish('요청 한도에 걸렸어요.', NEXT_GENERATE); }
+  if (g === 429) { set(gen, 'fail', `요청 한도에 걸렸어요 (HTTP 429)${quotaText(r4)}. 키와 모델은 정상이에요. 이 모델은 쉬는 중으로 표시했어요.`, genMs); return finish(r4.quota?.kind === 'day' ? DAY_TEXT : QUOTA_TEXT, NEXT_GENERATE); }
   if (g >= 500) { set(gen, 'fail', `Gemini 서버가 바빠요 (HTTP ${g}${errStatus(r4)}).${serverLine(r4)}`, genMs); return finish('Gemini 서버가 바빠요.', NEXT_GENERATE); }
   set(gen, 'fail', `요청이 받아들여지지 않았어요 (HTTP ${g}${errStatus(r4)}).${serverLine(r4)}${g === 400 ? `\n해설: ${explainBadRequest(r4.body?.error?.message)}` : ''}`, genMs);
   return finish('글을 만드는 단계에서 막혔어요.', NEXT_GENERATE);

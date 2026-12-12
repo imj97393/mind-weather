@@ -9,7 +9,7 @@ import {
 } from './emotion.js';
 import { recordEvent, EVENT } from './timeline.js';
 
-// 버전을 고정한다. 바꿀 때는 이 한 줄만 고치면 된다.
+// 버전을 고정한다. 바꿀 때는 이 줄과 index.html의 CSP(connect-src) 주소를 같이 고친다.
 const MP_VERSION = '1.3.0';
 const MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
 // 공식 float16 모델 (Google MediaPipe 모델 저장소)

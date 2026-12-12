@@ -692,6 +692,33 @@ body.weather-storm .label-notice { color: #ff9a85; }
 .label-compare { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--inner-bg); font-size: 0.86rem; line-height: 1.5; }
 .label-compare:empty { display: none; }
 .label-shortcut { align-self: center; }
+/* 감정 사전 (한 화면: 검색·필터 → 단어 카드 → 지도·선택 트레이 → 단계) */
+.dict-head { display: grid; gap: 8px; margin-bottom: 4px; }
+.dict-lead { margin: 0; font-size: 0.98rem; line-height: 1.6; }
+.dict-tools { display: grid; gap: 8px; }
+.dict-tools[hidden] { display: none; }
+.dict-search { display: block; max-width: 520px; }
+.dict-input { padding: 9px 14px; font-size: 0.95rem; }
+#dict-words { max-height: 560px; overflow-y: auto; padding: 2px; }
+.label-word mark { background: #ffe08a; color: #17263a; border-radius: 3px; padding: 0 1px; }
+.draft-badge { display: inline-block; padding: 0 6px; border-radius: 999px; border: 1px dashed var(--ink-soft); color: var(--ink-soft); font-size: 0.68rem; line-height: 1.5; }
+.quad-now { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: #d9480f; color: #fff; font-size: 0.7rem; font-weight: 700; }
+.dict-empty { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--inner-bg); color: var(--ink); }
+.dict-empty[hidden] { display: none; }
+.dict-draft-note { margin-top: 6px; }
+.dict-tray { display: grid; gap: 8px; padding: 12px; border-radius: 14px; background: var(--inner-bg); border: 1px solid var(--line); }
+.label-go { width: 100%; }
+.label-go[hidden], #label-tray-quit[hidden] { display: none; }
+.label-go:disabled { opacity: 0.45; cursor: not-allowed; }
+.dict-privacy { font-size: 0.76rem; }
+.label-side { position: sticky; top: 12px; }
+.label-map-word.is-preview .label-map-word-mark { fill: #fff; stroke: #8a96a8; stroke-dasharray: 2 1.5; }
+.label-map-word.is-preview .label-map-word-bg { stroke: rgba(90, 107, 128, 0.35); }
+.label-map-word.is-picked .label-map-word-mark { fill: #ffd2bf; stroke: #d9480f; stroke-width: 1.8; }
+.label-map-word.is-hover .label-map-word-mark { stroke-width: 2.2; }
+.model-stats td, .model-stats th { white-space: normal; }
+.model-stats tr.is-resting td { color: var(--ink-soft); }
+
 /* 감정 단어 둘러보기 */
 .card--browse { margin-top: 16px; color: var(--ink); }
 .browse-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
@@ -711,6 +738,7 @@ body.weather-storm .label-notice { color: #ff9a85; }
 .conn-stats { margin-top: 6px; font-variant-numeric: tabular-nums; }
 @media (max-width: 960px) {
   .label-layout { grid-template-columns: 1fr; }
+  .label-side { position: static; }
 }
 
 /* ---------- 마음 일지 ---------- */

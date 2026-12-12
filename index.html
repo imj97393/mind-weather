@@ -2,6 +2,10 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
+  <!-- 외부로 나가는 요청 제한 (connect-src만, 다른 항목은 건드리지 않음). notes/ethics_audit.md 참고.
+       허용: 이 사이트, Gemini API, MediaPipe wasm(jsDelivr, 버전 고정 경로), 얼굴 모델 파일. 그 밖(예: odml.pa.googleapis.com/v1/log 사용 통계)은 차단.
+       js/vision.js의 MP_VERSION·MODEL_URL을 바꾸면 이 줄도 같이 바꿔야 한다. -->
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'self' https://generativelanguage.googleapis.com https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/ https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>마음 날씨 — 표정과 말로 읽는 나의 공부 컨디션</title>
   <meta name="description" content="웹캠 표정과 대화로 지금 마음을 날씨로 보여 주는 공부 메이트. 얼굴 영상은 브라우저 안에서만 처리됩니다.">
@@ -257,6 +261,19 @@
       </details>
 
       <details class="dev-panel">
+        <summary>개발용: AI 호출 관리 (모델 순환 · 절약 모드)</summary>
+        <label class="check"><input type="checkbox" id="save-calls"> AI 호출 절약 모드 — 켜면 구름이 채팅과 감정 사전 정리를 Gemini 대신 오프라인 답변·템플릿으로만 처리해요 (테스트·시연 연습 중 한도 보존용, 기본 꺼짐)</label>
+        <p class="sim-help">메시지 하나에 요청은 평소 1회, 최대 2회(첫 시도 12초 + 두 번째 8초, 합계 20초)예요. 마지막으로 성공한 모델을 먼저 시도하고, 쉬는 중인 모델은 건너뛰어요. 두 모델을 동시에 부르지 않아요. 새로고침하면 아래 기록과 쉬는 상태가 모두 초기화돼요.</p>
+        <div class="effect-scroll">
+          <table class="effect-table model-stats">
+            <thead><tr><th scope="col">모델</th><th scope="col">상태</th><th scope="col">호출</th><th scope="col">성공</th><th scope="col">429</th><th scope="col">마지막 응답</th><th scope="col">마지막 429 (한도 종류 · quotaId · retryDelay)</th></tr></thead>
+            <tbody id="model-stats-body"></tbody>
+          </table>
+        </div>
+        <p class="sim-help" id="model-stats-total"></p>
+      </details>
+
+      <details class="dev-panel">
         <summary>개발용: Gemini 연결 테스트</summary>
         <div class="dev-buttons">
           <button type="button" class="btn btn--ghost btn--small" id="conn-test">연결 테스트</button>
@@ -299,45 +316,33 @@
 
     <!-- ③ 감정 사전 (① 마음 이름 붙이기 ② 감정 단어 둘러보기 ③ 다른 도구) -->
     <section class="mode-panel" id="mode-dictionary" role="tabpanel" aria-labelledby="tab-dictionary" hidden>
-      <article class="card card--label" id="label-card" tabindex="-1" aria-labelledby="label-title">
-        <div class="card-head">
-          <h2 class="card-title" id="label-title">🏷️ 마음 이름 붙이기</h2>
-          <ol class="label-steps" id="label-steps" aria-label="진행 단계" hidden>
-            <li data-step="1">① 감정 고르기</li>
-            <li data-step="2">② 상황 떠올리기</li>
-            <li data-step="3">③ 생각과 감정 연결</li>
-          </ol>
+      <article class="card card--label card--dict" id="label-card" tabindex="-1" aria-labelledby="label-title">
+        <div class="dict-head">
+          <div class="card-head">
+            <h2 class="card-title" id="label-title">📖 감정 사전</h2>
+            <ol class="label-steps" id="label-steps" aria-label="진행 단계" hidden>
+              <li data-step="1">① 감정 고르기</li>
+              <li data-step="2">② 상황 떠올리기</li>
+              <li data-step="3">③ 생각과 감정 연결</li>
+            </ol>
+          </div>
+          <p class="dict-lead">마음에 이름을 붙이면 한 걸음 떨어져서 바라볼 수 있어요. 단어를 둘러보다가 지금 마음에 맞는 걸 골라 보세요.</p>
+          <div class="dict-tools" id="dict-tools">
+            <label class="dict-search"><span class="sr-only">감정 단어 검색 (단어와 뜻에서 찾아요)</span>
+              <input type="search" id="dict-search" class="label-text dict-input" placeholder="🔍 단어나 뜻으로 찾아보세요 (예: 시험, 과제, 기대, 불안)" autocomplete="off" maxlength="20">
+            </label>
+            <div class="label-quads" id="dict-filters" role="group" aria-label="날씨로 거르기"></div>
+          </div>
         </div>
 
         <div class="label-layout">
           <div class="label-main">
-            <!-- 시작 안내 -->
-            <section id="label-intro" aria-label="시작 안내">
-              <p class="label-lead">지금 마음에 이름을 붙여 보면, 그 감정을 한 걸음 떨어져서 바라보는 데 도움이 될 수 있어요. 세 단계, 2~3분이면 충분해요.</p>
-              <ul class="label-info">
-                <li>📝 쓴 글은 어디에도 저장하지 않아요. 이 카드를 닫으면 사라지고, "복사"를 누를 때만 클립보드로 옮겨져요.</li>
-                <li>☁️ 상황과 생각 글, 고른 감정 이름이 AI에 전송돼요. 원하지 않으면 마지막에 "AI 없이 정리하기"를 눌러 주세요. 표정 영상과 좌표는 보내지 않아요.</li>
-                <li>📈 마음 일지에는 고른 감정 이름과 시작·끝 시각만 남아요.</li>
-              </ul>
-              <button type="button" class="btn btn--primary" id="label-start">시작하기</button>
-            </section>
-
-            <!-- ① 감정 고르기 -->
-            <section id="label-step1" aria-labelledby="label-step1-title" hidden>
-              <h3 class="label-q" id="label-step1-title">① 지금 마음에 가까운 감정을 골라 주세요 (최대 6개)</h3>
-              <div class="label-quads" id="label-quads" role="tablist" aria-label="날씨별 감정"></div>
-              <p class="sim-help" id="label-quad-hint"></p>
-              <div class="label-words" id="label-words" role="tabpanel"></div>
-              <div class="label-picked">
-                <span class="label-picked-title">고른 감정 <b id="label-count">0/6</b></span>
-                <div class="label-chips" id="label-chips"></div>
-                <span class="sim-help" id="label-chips-empty">아직 고른 감정이 없어요.</span>
-              </div>
-              <p class="label-notice" id="label-notice" role="status" aria-live="polite"></p>
-              <div class="label-nav">
-                <button type="button" class="btn btn--ghost btn--small" data-label-quit>그만두기</button>
-                <button type="button" class="btn btn--primary btn--small" id="label-next1" disabled>다음</button>
-              </div>
+            <!-- ① 감정 고르기 = 사전 둘러보기 -->
+            <section id="dict-browse" aria-label="감정 단어 목록">
+              <p class="sim-help" id="dict-count" aria-live="polite"></p>
+              <div class="label-words" id="dict-words"></div>
+              <p class="dict-empty" id="dict-empty" hidden>비슷한 감정을 찾지 못했어요. 다른 말로 검색해 보세요</p>
+              <p class="sim-help dict-draft-note">일부 단어는 AI가 초안을 쓰고 직접 검토한 것이에요 (<span class="draft-badge">초안</span> 표시).</p>
             </section>
 
             <!-- ② 상황 떠올리기 -->
@@ -349,7 +354,7 @@
               <p class="sim-help">한두 문장이면 충분해요. 비워 두고 넘어가도 괜찮아요. 이 글은 저장되지 않아요.</p>
               <div class="label-nav">
                 <button type="button" class="btn btn--ghost btn--small" data-label-quit>그만두기</button>
-                <button type="button" class="btn btn--ghost btn--small" id="label-prev2">이전</button>
+                <button type="button" class="btn btn--ghost btn--small" data-label-back>← 단어 목록으로 돌아가기</button>
                 <button type="button" class="btn btn--primary btn--small" id="label-next2">다음</button>
               </div>
             </section>
@@ -365,6 +370,7 @@
               <div class="label-nav">
                 <button type="button" class="btn btn--ghost btn--small" data-label-quit>그만두기</button>
                 <button type="button" class="btn btn--ghost btn--small" id="label-prev3">이전</button>
+                <button type="button" class="btn btn--ghost btn--small" data-label-back>← 단어 목록으로 돌아가기</button>
                 <button type="button" class="btn btn--ghost btn--small" id="label-finish-local">AI 없이 정리하기</button>
                 <button type="button" class="btn btn--primary btn--small" id="label-finish-ai">구름이에게 정리 받기</button>
               </div>
@@ -403,7 +409,7 @@
 
           <aside class="label-side" aria-label="고른 감정과 표정 위치">
             <div class="va-map label-map">
-              <svg viewBox="0 0 200 200" role="img" aria-label="고른 감정 단어(◇), 그 평균(◆), 시작 직전 표정(●)의 쾌·각성 위치">
+              <svg viewBox="0 0 200 200" role="img" aria-label="고른 감정 단어(◇), 그 평균(◆), 표정(●)의 쾌·각성 위치">
                 <circle cx="100" cy="100" r="90" class="va-circle"/>
                 <line x1="10" y1="100" x2="190" y2="100" class="va-axis"/>
                 <line x1="100" y1="10" x2="100" y2="190" class="va-axis"/>
@@ -422,50 +428,22 @@
                 <rect id="label-map-avg" class="label-map-avg" x="-7" y="-7" width="14" height="14" transform="translate(100 100) rotate(45)"/>
               </svg>
             </div>
-            <p class="va-legend"><span class="lg-diamond">◇</span> 고른 단어 · <span class="lg-diamond">◆</span> 평균 · <span class="lg-dot">●</span> 시작 직전 표정</p>
+            <p class="va-legend"><span class="lg-diamond">◇</span> 단어 · <span class="lg-diamond">◆</span> 고른 감정 평균 · <span class="lg-dot">●</span> 표정</p>
             <p class="label-map-readout" id="label-map-readout"></p>
             <p class="label-compare" id="label-compare" role="status" aria-live="polite"></p>
-          </aside>
-        </div>
-      </article>
 
-
-      <article class="card card--browse" id="browse-card" aria-labelledby="browse-title">
-        <div class="card-head">
-          <h2 class="card-title" id="browse-title">📖 감정 단어 둘러보기</h2>
-          <span class="sim-help" id="browse-count" aria-live="polite"></span>
-        </div>
-        <div class="label-layout">
-          <div class="label-main">
-            <div class="browse-tools">
-              <div class="label-quads" id="browse-filters" role="group" aria-label="날씨로 거르기"></div>
-              <label class="browse-search"><span class="sr-only">감정 단어 검색</span>
-                <input type="search" id="browse-search" class="label-text browse-input" placeholder="단어 일부를 입력해 보세요 (예: 불, 스럽다)" autocomplete="off" maxlength="20">
-              </label>
+            <!-- 선택 트레이 -->
+            <div class="dict-tray" id="dict-tray" aria-label="내가 고른 감정">
+              <div class="label-picked">
+                <span class="label-picked-title">내가 고른 감정 <b id="label-count">0/6</b></span>
+                <div class="label-chips" id="label-chips"></div>
+                <span class="sim-help" id="label-chips-empty">단어 카드를 눌러 골라 보세요 (최대 6개).</span>
+              </div>
+              <p class="label-notice" id="label-notice" role="status" aria-live="polite"></p>
+              <button type="button" class="btn btn--primary label-go" id="label-go" disabled>이 감정들로 마음 이름 붙이기 →</button>
+              <button type="button" class="btn btn--ghost btn--small" id="label-tray-quit" data-label-quit hidden>그만두기</button>
+              <p class="sim-help dict-privacy">📝 쓴 글은 저장하지 않고 화면을 닫으면 사라져요. ☁️ "구름이에게 정리 받기"를 누를 때만 상황·생각 글과 고른 감정 이름이 AI에 가요(영상·좌표는 안 가요).</p>
             </div>
-            <div class="label-words" id="browse-words"></div>
-            <p class="sim-help" id="browse-empty" hidden>찾는 단어가 없어요. 다른 글자로 찾아보거나 "전체"를 눌러 보세요.</p>
-          </div>
-          <aside class="label-side" aria-label="고른 단어의 위치">
-            <div class="va-map label-map">
-              <svg viewBox="0 0 200 200" role="img" aria-label="누른 감정 단어(◇)의 쾌·각성 위치">
-                <circle cx="100" cy="100" r="90" class="va-circle"/>
-                <line x1="10" y1="100" x2="190" y2="100" class="va-axis"/>
-                <line x1="100" y1="10" x2="100" y2="190" class="va-axis"/>
-                <text x="150" y="58" class="va-quad" id="browse-qt-sunny">햇살</text>
-                <text x="150" y="150" class="va-quad" id="browse-qt-breeze">산들바람</text>
-                <text x="50" y="150" class="va-quad" id="browse-qt-rain">비</text>
-                <text x="50" y="58" class="va-quad" id="browse-qt-storm">폭풍</text>
-                <text x="196" y="96" class="va-label" text-anchor="end">쾌</text>
-                <text x="4" y="96" class="va-label" text-anchor="start">불쾌</text>
-                <text x="104" y="8" class="va-label">각성</text>
-                <text x="104" y="198" class="va-label">이완</text>
-                <circle cx="100" cy="100" r="13.5" class="va-fog-zone"/>
-                <g id="browse-map-words"></g>
-              </svg>
-            </div>
-            <p class="label-map-readout" id="browse-readout">카드를 누르면 그 단어의 위치(◇)가 여기에 보여요.</p>
-            <p class="sim-help">단어와 뜻은 직접 쓴 36개예요. 지도 위 위치(좌표)는 AI 초안이라 바뀔 수 있어요.</p>
           </aside>
         </div>
       </article>

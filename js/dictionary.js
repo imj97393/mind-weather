@@ -1,20 +1,21 @@
-// 마음 이름 붙이기 (PLAN 5.1, 8단계) — 감정 사전 탭의 카드
-// 흐름: 시작 안내 → ① 감정 고르기 → ② 상황 떠올리기 → ③ 생각과 감정 연결 → 구름이 정리 카드
-// 아이디어 출처: "감정에 이름을 붙이면 거리 두기에 도움이 된다"는 생각과 3단계 흐름만 참고했다. 단어·정의는 사용자가 직접 썼다.
-// 개인정보: 사용자가 쓴 글(상황·생각)은 이 모듈의 변수에만 있고 어디에도 저장하지 않는다. 카드를 닫으면 지운다.
+// 감정 사전 (PLAN 5.1, 8단계 · 8단계 보정에서 "마음 이름 붙이기"와 "감정 단어 둘러보기"를 한 화면으로 합침)
+// 한 화면: 검색·사분면 필터 → 단어 카드(누르면 선택, 최대 6개) → 오른쪽 작은 마음 지도(◇ 단어, ◆ 평균, ● 표정)와 선택 트레이
+//   → [이 감정들로 마음 이름 붙이기 →] → ② 상황 떠올리기 → ③ 생각과 감정 연결 → 구름이 정리 카드 (① 감정 고르기는 사전에서 한 것으로 본다)
+// 아이디어 출처: "감정에 이름을 붙이면 거리 두기에 도움이 된다"는 생각과 3단계 흐름만 참고했다. 단어 36개·정의는 사용자가 직접 썼고, 36개는 AI 초안(사용자 검토).
+// 개인정보: 사용자가 쓴 글(상황·생각)은 이 모듈의 변수에만 있고 어디에도 저장하지 않는다. 닫으면 지운다(입력칸·숨은 정리 영역까지).
 //   저장은 사용자가 "복사"를 눌러 클립보드로 옮길 때뿐이다. 마음 일지에는 고른 감정 이름만 남긴다(글은 제외).
 //   AI(Gemini)에는 "구름이에게 정리 받기"를 눌렀을 때만 상황·생각 글과 감정 이름을 보낸다. 표정 영상·좌표는 보내지 않는다.
 import { state } from './state.js';
 import { EMOTION_WORDS, WORDS_BY_NAME, QUADRANTS } from './emotionwords.js';
 import { snapshotFace } from './textemotion.js';
 import { recordEvent, EVENT, loopVerdict } from './timeline.js';
-import { requestGeminiOnce, isOfflineForced, loadApiKey } from './chat.js';
+import { requestGeminiOnce, isOfflineForced, isSaveMode, loadApiKey } from './chat.js';
 import { hasCrisisSignal, CRISIS_MESSAGE } from './crisis.js';
 
 /* ==================== 설정 상수 ==================== */
 export const TOOL_NAME = '마음 이름 붙이기';
 export const MAX_WORDS = 6;
-const SUMMARY_TIMEOUT_MS = 20000;  // Gemini 요약 대기 20초 (8단계 보정: 10초 → 20초)
+const SUMMARY_TIMEOUT_MS = 20000;  // Gemini 요약 대기 20초 (chat.js의 메시지 예산과 같음: 첫 시도 12초 + 두 번째 8초)
 const TEXT_MAX = 300;              // 상황·생각 글 최대 글자 수
 const FACE_TYPE_V = 0.3;           // 표정이 밝음/잔잔함/무거움인지 나누는 문턱 (불일치 유형 INCONGRUENCE_TYPE_V와 같은 값)
 const AROUSAL_GAP = 0.5;           // 고른 감정과 표정의 각성 차이가 이만큼이면 한 줄 덧붙임
@@ -45,14 +46,14 @@ const TEMPLATE_STEP = {
 /* ---------- 흐름 상태 (메모리에만) ---------- */
 function newFlow() {
   return {
-    step: 0,           // 0 시작 안내, 1·2·3 단계, 4 정리 카드
+    step: 1,           // 1 사전에서 감정 고르기, 2 상황, 3 생각, 4 정리 카드
+    started: false,    // [이 감정들로 마음 이름 붙이기 →]를 눌러 도구를 시작했는지 (마음 일지 시작 기록)
     words: [],         // 고른 단어 이름 (최대 6개, 고른 순서)
     situation: '',
     thought: '',
     linked: [],        // ③에서 "생각과 가장 이어지는" 감정
-    face: null,        // 시작 직전 3초 표정 평균 { v, a } 또는 null
+    face: null,        // 시작 직전 3초 표정 평균 { v, a } 또는 null (시작 전에는 지금 표정을 계속 보여 준다)
     faceWhy: '',       // 표정이 없을 때 이유
-    quadrant: null,    // ①에서 열려 있는 사분면 탭
     startEv: null,
     endEv: null,
     result: null,      // { kind: 'ai'|'template'|'crisis', summary, warmLine, smallStep, note }
@@ -61,7 +62,7 @@ function newFlow() {
 }
 let flow = newFlow();
 let deltaTimer = 0;
-let notice = '';       // ①의 "6개까지" 같은 안내
+let notice = '';       // 트레이의 "6개까지" 같은 안내
 
 const $ = (id) => document.getElementById(id);
 const clip = (s, n = 80) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -176,14 +177,9 @@ async function summarizeWithAI(f) {
 }
 
 /* ---------- 흐름 제어 ---------- */
-function defaultQuadrant() {
-  const em = state.emotion;
-  if (QUAD_BY_KEY[em.weather]) return em.weather;
-  if (em.valence !== null && em.arousal !== null) {
-    if (em.valence >= 0) return em.arousal >= 0 ? 'sunny' : 'breeze';
-    return em.arousal >= 0 ? 'storm' : 'rain';
-  }
-  return 'storm';
+// 지금 날씨의 사분면(안개면 null) — 필터 칩의 "지금" 표시와 카드 순서에 쓴다
+function currentQuadrant() {
+  return QUAD_BY_KEY[state.emotion.weather] ? state.emotion.weather : null;
 }
 
 // 화면에 남은 글(입력칸, 숨겨진 정리 영역)까지 지운다. 카드를 닫거나 새로 시작할 때.
@@ -195,21 +191,18 @@ function wipeTexts() {
   }
 }
 
-function start() {
-  clearInterval(deltaTimer);
-  deltaTimer = 0;
-  wipeTexts();
-  flow = newFlow();
-  const snap = snapshotFace(); // 시작 직전 3초 표정 평균 (마음 지도 ●)
-  flow.face = snap.available ? { v: snap.faceV, a: snap.faceA } : null;
-  flow.faceWhy = snap.available ? '' : (snap.why || '표정 정보 없음');
-  flow.quadrant = defaultQuadrant();
-  flow.step = 1;
-  // 마음 일지: 도구 시작 (글 내용은 넣지 않는다. 이 시점에는 아직 고른 감정이 없다)
-  flow.startEv = recordEvent(EVENT.TOOL, { name: TOOL_NAME, phase: 'start', words: [] });
-  notice = '';
-  render();
-  focusFirst();
+// [이 감정들로 마음 이름 붙이기 →]: 처음 누르면 도구 시작(표정 스냅샷 고정 + 마음 일지 시작 기록), 이미 시작했으면 이어서
+function startOrContinue() {
+  if (!flow.words.length) return;
+  if (!flow.started) {
+    const snap = snapshotFace(); // 시작 직전 3초 표정 평균 (마음 지도 ●)
+    flow.face = snap.available ? { v: snap.faceV, a: snap.faceA } : null;
+    flow.faceWhy = snap.available ? '' : (snap.why || '표정 정보 없음');
+    flow.started = true;
+    // 마음 일지: 도구 시작 (고른 감정 이름만, 글 내용은 넣지 않는다)
+    flow.startEv = recordEvent(EVENT.TOOL, { name: TOOL_NAME, phase: 'start', words: [...flow.words] });
+  }
+  go(2);
 }
 
 function endEvent(completed) {
@@ -221,16 +214,17 @@ function endEvent(completed) {
 function quit() {
   readInputs(); // 지금 쓰고 있는 글도 "쓴 글"로 본다
   const typed = flow.situation || flow.thought;
-  if (flow.step >= 1 && flow.step <= 3 && typed
+  if (flow.started && flow.step <= 3 && typed
     && !window.confirm('그만둘까요? 쓴 글은 저장되지 않고 사라져요.')) return;
-  if (flow.step >= 1 && flow.step <= 3) endEvent(false);
+  if (flow.started && flow.step <= 3) endEvent(false);
   close();
 }
 
+// 닫기·그만두기: 글과 고른 감정을 모두 지우고 사전 화면으로
 function close() {
   clearInterval(deltaTimer);
   deltaTimer = 0;
-  flow = newFlow(); // 글을 지운다
+  flow = newFlow();
   wipeTexts();
   notice = '';
   render();
@@ -262,7 +256,9 @@ function toggleWord(name) {
     flow.words.push(name);
     notice = '';
   }
-  render();
+  syncPressed();
+  renderTray();
+  renderMap();
 }
 
 function toggleLinked(name) {
@@ -283,6 +279,8 @@ async function finish(useAI) {
     flow.result = { kind: 'crisis', note: '' };
   } else if (!useAI) {
     flow.result = { ...templateSummary(flow), kind: 'template', note: 'AI 없이 정리했어요. 아무것도 전송하지 않았어요.' };
+  } else if (isSaveMode()) {
+    flow.result = { ...templateSummary(flow), kind: 'template', note: 'AI 호출 절약 모드라 AI 없이 정리했어요. 아무것도 전송하지 않았어요.' };
   } else if (isOfflineForced()) {
     flow.result = { ...templateSummary(flow), kind: 'template', note: '오프라인 강제(개발용)라 AI 없이 정리했어요. 아무것도 전송하지 않았어요.' };
   } else if (!loadApiKey()) {
@@ -379,12 +377,14 @@ function quadBox([x, y, text]) {
   return { x1: x - w / 2 - 2, x2: x + w / 2 + 2, y1: y - QUAD_FONT, y2: y + 3 };
 }
 
-// group: 마커를 넣을 <g>, names: 단어 이름들, quadPrefix: 사분면 이름 <text>의 id 앞부분(예: 'label-qt-')
+// group: 마커를 넣을 <g>, names: 고른 단어(진하게), quadPrefix: 사분면 이름 <text>의 id 앞부분(예: 'label-qt-'),
+// preview: 마우스를 올리거나 포커스한 단어(고르지 않았으면 옅게 하나 더)
 // 반환: 옅게 만든 사분면 키 목록 (테스트용)
-export function drawWordMarkers(group, names, quadPrefix) {
+export function drawWordMarkers(group, names, quadPrefix, preview = null) {
   const placed = [];
   const dim = new Set();
-  const nodes = names.map((n) => {
+  const list = preview && !names.includes(preview) ? [...names, preview] : names;
+  const nodes = list.map((n) => {
     const w = WORDS_BY_NAME[n];
     const p = toMap(w.valence, w.arousal);
     const width = n.length * LABEL_FONT + 4;
@@ -395,7 +395,7 @@ export function drawWordMarkers(group, names, quadPrefix) {
     const box = { x1: lx, x2: lx + width, y1: ly, y2: ly + h };
     placed.push(box);
     for (const [q, t] of Object.entries(QUAD_TEXT)) if (overlaps(box, quadBox(t))) dim.add(q);
-    const g = svgEl('g', { class: 'label-map-word' });
+    const g = svgEl('g', { class: `label-map-word ${names.includes(n) ? 'is-picked' : 'is-preview'}${n === preview ? ' is-hover' : ''}` });
     g.append(svgEl('rect', { class: 'label-map-word-mark', x: -3.5, y: -3.5, width: 7, height: 7, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(45)` }));
     g.append(svgEl('rect', { class: 'label-map-word-bg', x: lx.toFixed(1), y: ly.toFixed(1), width: width.toFixed(1), height: h, rx: 2 }));
     const t = svgEl('text', { x: (lx + 2).toFixed(1), y: (ly + h - 3).toFixed(1) });
@@ -408,54 +408,118 @@ export function drawWordMarkers(group, names, quadPrefix) {
   return [...dim];
 }
 
-function renderSteps() {
-  document.querySelectorAll('#label-steps [data-step]').forEach((li) => {
-    const n = Number(li.dataset.step);
-    li.classList.toggle('is-current', n === flow.step);
-    li.classList.toggle('is-done', flow.step > n);
-    if (n === flow.step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
-  });
-  $('label-steps').hidden = flow.step === 0;
+/* ==================== 감정 사전 화면 ==================== */
+const SEARCH_DEBOUNCE_MS = 150;
+const LIVE_FACE_MS = 2000; // 시작 전에는 지금 표정(●)을 2초마다 다시 그린다(탭이 보일 때만)
+const FILTERS = [{ key: 'all', name: '전체', emoji: '📖' }, ...QUADRANTS];
+let filter = 'all';
+let query = '';
+let preview = null;
+let searchTimer = 0;
+const cardByWord = new Map();
+
+// 검색: 공백을 무시한 한글 부분 일치. 단어와 정의 모두 대상
+const compact = (s) => String(s).replace(/\s+/g, '');
+export function matchRanges(text, q) {
+  const needle = compact(q);
+  if (!needle) return [];
+  const pos = [];
+  let flat = '';
+  for (let i = 0; i < text.length; i += 1) if (!/\s/.test(text[i])) { pos.push(i); flat += text[i]; }
+  const out = [];
+  for (let k = flat.indexOf(needle); k >= 0; k = flat.indexOf(needle, k + needle.length)) out.push([pos[k], pos[k + needle.length - 1] + 1]);
+  return out;
+}
+function orderedWords() { // 전체 보기에서는 지금 날씨의 단어를 앞에
+  const cur = currentQuadrant();
+  return cur ? [...EMOTION_WORDS.filter((w) => w.quadrant === cur), ...EMOTION_WORDS.filter((w) => w.quadrant !== cur)] : EMOTION_WORDS;
+}
+export function searchWords(q = query, f = filter) {
+  const n = compact(q);
+  return orderedWords().filter((w) => (f === 'all' || w.quadrant === f)
+    && (!n || compact(w.word).includes(n) || compact(w.definition).includes(n)));
+}
+// 일치한 글자를 <mark>로 감싼 노드 목록 (innerHTML을 쓰지 않는다)
+function highlight(text, q) {
+  const ranges = matchRanges(text, q);
+  if (!ranges.length) return [document.createTextNode(text)];
+  const nodes = [];
+  let at = 0;
+  for (const [s0, e0] of ranges) {
+    if (s0 > at) nodes.push(document.createTextNode(text.slice(at, s0)));
+    const m = document.createElement('mark');
+    m.textContent = text.slice(s0, e0);
+    nodes.push(m);
+    at = e0;
+  }
+  if (at < text.length) nodes.push(document.createTextNode(text.slice(at)));
+  return nodes;
 }
 
-function renderTabs() {
-  const box = $('label-quads');
-  box.replaceChildren(...QUADRANTS.map((q) => {
+function renderFilters() {
+  const cur = currentQuadrant();
+  $('dict-filters').replaceChildren(...FILTERS.map((f) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = `label-quad label-quad--${q.key}`;
-    b.setAttribute('role', 'tab');
-    b.setAttribute('aria-selected', String(flow.quadrant === q.key));
-    const n = flow.words.filter((w) => WORDS_BY_NAME[w].quadrant === q.key).length;
-    b.textContent = `${q.emoji} ${q.name}${n ? ` (${n})` : ''}`;
-    b.title = q.desc;
-    b.addEventListener('click', () => { flow.quadrant = q.key; render(); });
+    b.className = `label-quad${f.key === 'all' ? '' : ` label-quad--${f.key}`}`;
+    b.setAttribute('aria-pressed', String(filter === f.key));
+    b.textContent = `${f.emoji} ${f.name}`;
+    if (f.key === cur) {
+      const now = document.createElement('span');
+      now.className = 'quad-now';
+      now.textContent = '지금';
+      b.append(now);
+      b.title = '지금 마음 날씨예요';
+    }
+    b.addEventListener('click', () => { filter = f.key; renderList(); });
     return b;
   }));
-  const em = state.emotion;
-  const here = QUAD_BY_KEY[em.weather];
-  $('label-quad-hint').textContent = here
-    ? `지금 날씨(${here.name})에 가까운 감정부터 열어 두었어요. 다른 날씨 탭도 둘러볼 수 있어요.`
-    : '지금은 날씨가 흐릿해서(안개) 첫 탭부터 열어 두었어요. 어느 날씨에서든 골라 보세요.';
 }
 
-function renderWordGrid() {
-  const grid = $('label-words');
-  const list = EMOTION_WORDS.filter((w) => w.quadrant === flow.quadrant);
-  grid.replaceChildren(...list.map((w) => {
+function setPreview(word) {
+  if (preview === word) return;
+  preview = word;
+  renderMap();
+}
+
+function renderList() {
+  renderFilters();
+  const list = searchWords();
+  cardByWord.clear();
+  $('dict-words').replaceChildren(...list.map((w) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `label-word label-word--${w.quadrant}`;
-    const on = flow.words.includes(w.word);
-    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-pressed', String(flow.words.includes(w.word)));
     const name = document.createElement('b');
-    name.textContent = w.word;
+    name.append(...highlight(w.word, query));
     const def = document.createElement('span');
-    def.textContent = w.definition;
-    b.append(name, def);
-    b.addEventListener('click', () => toggleWord(w.word));
+    def.append(...highlight(w.definition, query));
+    const tag = document.createElement('small');
+    tag.className = 'browse-tag';
+    tag.textContent = `${QUAD_BY_KEY[w.quadrant].emoji} ${QUAD_BY_KEY[w.quadrant].name}`;
+    if (w.source === 'ai-draft') {
+      const draft = document.createElement('span');
+      draft.className = 'draft-badge';
+      draft.textContent = '초안';
+      draft.title = 'AI가 초안을 쓰고 검토한 단어예요';
+      tag.append(' ', draft);
+    }
+    b.append(name, def, tag);
+    b.addEventListener('click', () => { toggleWord(w.word); setPreview(w.word); });
+    b.addEventListener('mouseenter', () => setPreview(w.word));
+    b.addEventListener('mouseleave', () => setPreview(null));
+    b.addEventListener('focus', () => setPreview(w.word));
+    b.addEventListener('blur', () => setPreview(null));
+    cardByWord.set(w.word, b);
     return b;
   }));
+  $('dict-empty').hidden = list.length > 0;
+  $('dict-count').textContent = `${list.length}개 / ${EMOTION_WORDS.length}개${query.trim() ? ` · "${query.trim()}" 검색` : ''}`;
+}
+
+function syncPressed() {
+  for (const [word, b] of cardByWord) b.setAttribute('aria-pressed', String(flow.words.includes(word)));
 }
 
 function chip(name, { pressed = null, onClick, removable = false } = {}) {
@@ -469,44 +533,70 @@ function chip(name, { pressed = null, onClick, removable = false } = {}) {
   return b;
 }
 
-function renderChips() {
+function renderTray() {
   $('label-count').textContent = `${flow.words.length}/${MAX_WORDS}`;
   $('label-chips').replaceChildren(...flow.words.map((n) => chip(n, { removable: true, onClick: () => toggleWord(n) })));
   $('label-chips-empty').hidden = flow.words.length > 0;
   $('label-notice').textContent = notice;
-  $('label-next1').disabled = flow.words.length === 0;
+  const go = $('label-go');
+  go.disabled = flow.words.length === 0;
+  go.textContent = flow.started ? '이어서 하기 →' : '이 감정들로 마음 이름 붙이기 →';
+  go.hidden = flow.step !== 1;
+  $('label-tray-quit').hidden = !(flow.started && flow.step === 1);
   $('label-link-chips').replaceChildren(...flow.words.map((n) => chip(n, { pressed: flow.linked.includes(n), onClick: () => toggleLinked(n) })));
 }
 
+// 시작 전에는 "지금 표정(최근 3초)", 시작한 뒤에는 "시작 직전 표정"
+function shownFace() {
+  if (flow.started) return { face: flow.face, why: flow.faceWhy, label: '시작 직전 표정(3초 평균)' };
+  const snap = snapshotFace();
+  return snap.available
+    ? { face: { v: snap.faceV, a: snap.faceA }, why: '', label: '지금 표정(최근 3초)' }
+    : { face: null, why: snap.why || '표정 정보 없음', label: '지금 표정' };
+}
+
 function renderMap() {
-  drawWordMarkers($('label-map-words'), flow.words, 'label-qt-');
+  drawWordMarkers($('label-map-words'), flow.words, 'label-qt-', preview);
+  const { face, why, label } = shownFace();
   const avg = averageVA(flow.words);
   const avgEl = $('label-map-avg');
   const faceEl = $('label-map-face');
   const line = $('label-map-gap');
   avgEl.style.display = avg ? '' : 'none';
-  faceEl.style.display = flow.face ? '' : 'none';
-  line.style.display = avg && flow.face ? '' : 'none';
+  faceEl.style.display = face ? '' : 'none';
+  line.style.display = avg && face ? '' : 'none';
   if (avg) {
     const p = toMap(avg.v, avg.a);
     avgEl.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(45)`);
   }
-  if (flow.face) {
-    const p = toMap(flow.face.v, flow.face.a);
+  if (face) {
+    const p = toMap(face.v, face.a);
     faceEl.setAttribute('cx', p.x.toFixed(1));
     faceEl.setAttribute('cy', p.y.toFixed(1));
   }
-  if (avg && flow.face) {
+  if (avg && face) {
     const a = toMap(avg.v, avg.a);
-    const f = toMap(flow.face.v, flow.face.a);
+    const f = toMap(face.v, face.a);
     line.setAttribute('x1', f.x.toFixed(1)); line.setAttribute('y1', f.y.toFixed(1));
     line.setAttribute('x2', a.x.toFixed(1)); line.setAttribute('y2', a.y.toFixed(1));
   }
+  const pv = preview ? WORDS_BY_NAME[preview] : null;
   $('label-map-readout').textContent = [
+    pv ? `◇ ${pv.word}: 쾌 ${fmtSigned(pv.valence)} · 각성 ${fmtSigned(pv.arousal)} (${QUAD_BY_KEY[pv.quadrant].name})` : '◇ 카드에 마우스를 올리면 위치가 보여요',
     avg ? `◆ 고른 감정 평균: 쾌 ${fmtSigned(avg.v)} · 각성 ${fmtSigned(avg.a)}` : '◆ 고른 감정: 아직 없음',
-    flow.face ? `● 시작 직전 표정(3초 평균): 쾌 ${fmtSigned(flow.face.v)} · 각성 ${fmtSigned(flow.face.a)}` : `● 시작 직전 표정: ${flow.faceWhy || '시작하면 표시돼요'}`,
+    face ? `● ${label}: 쾌 ${fmtSigned(face.v)} · 각성 ${fmtSigned(face.a)}` : `● ${label}: ${why}`,
   ].join('\n');
-  $('label-compare').textContent = flow.step === 0 ? '' : describeGap(flow.words, flow.face);
+  $('label-compare').textContent = flow.words.length ? describeGap(flow.words, face) : '';
+}
+
+function renderSteps() {
+  document.querySelectorAll('#label-steps [data-step]').forEach((li) => {
+    const n = Number(li.dataset.step);
+    li.classList.toggle('is-current', n === flow.step);
+    li.classList.toggle('is-done', flow.step > n);
+    if (n === flow.step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+  });
+  $('label-steps').hidden = !flow.started && flow.step === 1;
 }
 
 function renderResult() {
@@ -530,11 +620,12 @@ function renderResult() {
 
 function render() {
   if (!$('label-card')) return;
-  const sections = ['label-intro', 'label-step1', 'label-step2', 'label-step3', 'label-result'];
-  sections.forEach((id, i) => { $(id).hidden = i !== flow.step; });
+  $('dict-browse').hidden = flow.step !== 1;
+  $('dict-tools').hidden = flow.step !== 1; // 단계 화면에서는 검색·필터 대신 단계 내용만
+  ['label-step2', 'label-step3', 'label-result'].forEach((id, i) => { $(id).hidden = flow.step !== i + 2; });
   renderSteps();
-  if (flow.step === 1) { renderTabs(); renderWordGrid(); }
-  renderChips();
+  if (flow.step === 1) renderList();
+  renderTray();
   renderMap();
   if (flow.step === 2) $('label-situation').value = flow.situation;
   if (flow.step === 3) $('label-thought').value = flow.thought;
@@ -543,38 +634,46 @@ function render() {
 
 function focusFirst() {
   const target = {
-    1: () => document.querySelector('#label-quads [aria-selected="true"]'),
+    1: () => $('dict-search'),
     2: () => $('label-situation'),
     3: () => $('label-thought'),
   }[flow.step];
   target?.()?.focus();
 }
 
-// 다른 곳(구름이 제안 버튼, 날씨 카드 바로가기)에서 카드를 열 때. 탭 전환은 ui.js가 한다.
-export function focusAffectLabel() {
+// 구름이 제안 버튼·날씨 카드 바로가기: 탭 전환은 ui.js가 하고, 여기서는 검색창(단계 진행 중이면 그 단계)에 포커스
+export function focusDictionary() {
   const card = $('label-card');
   if (!card) return;
   card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  (flow.step === 0 ? $('label-start') : card).focus({ preventScroll: true });
+  if (flow.step === 1) $('dict-search').focus({ preventScroll: true });
+  else (flow.step === 4 ? $('label-result') : card).focus({ preventScroll: true });
 }
 
-export function initAffectLabel() {
+export function initDictionary() {
   if (!$('label-card')) return;
-  $('label-start').addEventListener('click', start);
-  $('label-next1').addEventListener('click', () => go(2));
-  $('label-prev2').addEventListener('click', () => go(1));
+  $('dict-search').addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    const v = e.target.value;
+    searchTimer = setTimeout(() => { query = v; renderList(); }, SEARCH_DEBOUNCE_MS); // 입력 즉시, 가볍게(디바운스)
+  });
+  $('label-go').addEventListener('click', startOrContinue);
   $('label-next2').addEventListener('click', () => go(3));
   $('label-prev3').addEventListener('click', () => go(2));
+  document.querySelectorAll('[data-label-back]').forEach((b) => b.addEventListener('click', () => go(1)));
   $('label-finish-ai').addEventListener('click', () => finish(true));
   $('label-finish-local').addEventListener('click', () => finish(false));
   document.querySelectorAll('[data-label-quit]').forEach((b) => b.addEventListener('click', quit));
   $('label-copy').addEventListener('click', copyResult);
-  $('label-again').addEventListener('click', start);
+  $('label-again').addEventListener('click', close);
   $('label-close').addEventListener('click', close);
   $('label-situation').maxLength = TEXT_MAX;
   $('label-thought').maxLength = TEXT_MAX;
+  setInterval(() => { if (state.app.mode === 'dictionary' && flow.step === 1 && !flow.started) renderMap(); }, LIVE_FACE_MS);
   render();
 }
 
 // 테스트용
 export function _getFlow() { return flow; }
+export function _setQuery(q) { query = q; renderList(); }
+export function _setFilter(f) { filter = f; renderList(); }
