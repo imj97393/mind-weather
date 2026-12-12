@@ -174,6 +174,7 @@
             <span class="weather-desc" id="weather-desc">아직 마음이 흐릿한 날</span>
             <span class="weather-reason" id="weather-reason">표정 정보 없음 → 옅은 안개</span>
           </div>
+          <button type="button" class="btn btn--ghost btn--small label-shortcut" id="label-shortcut">🏷️ 마음 이름 붙이기</button>
         </article>
 
         <article class="card card--chat" aria-labelledby="chat-title">
@@ -297,9 +298,139 @@
 
     <!-- ③ 마음 쉼터 -->
     <section class="mode-panel" id="mode-tools" role="tabpanel" aria-labelledby="tab-tools" hidden>
-      <div class="card card--placeholder">
-        <h2 class="card-title">마음 쉼터</h2>
-        <p class="placeholder-text">준비 중</p>
+      <article class="card card--label" id="label-card" tabindex="-1" aria-labelledby="label-title">
+        <div class="card-head">
+          <h2 class="card-title" id="label-title">🏷️ 마음 이름 붙이기</h2>
+          <ol class="label-steps" id="label-steps" aria-label="진행 단계" hidden>
+            <li data-step="1">① 감정 고르기</li>
+            <li data-step="2">② 상황 떠올리기</li>
+            <li data-step="3">③ 생각과 감정 연결</li>
+          </ol>
+        </div>
+
+        <div class="label-layout">
+          <div class="label-main">
+            <!-- 시작 안내 -->
+            <section id="label-intro" aria-label="시작 안내">
+              <p class="label-lead">지금 마음에 이름을 붙여 보면, 그 감정을 한 걸음 떨어져서 바라보는 데 도움이 될 수 있어요. 세 단계, 2~3분이면 충분해요.</p>
+              <ul class="label-info">
+                <li>📝 쓴 글은 어디에도 저장하지 않아요. 이 카드를 닫으면 사라지고, "복사"를 누를 때만 클립보드로 옮겨져요.</li>
+                <li>☁️ 상황과 생각 글, 고른 감정 이름이 AI에 전송돼요. 원하지 않으면 마지막에 "AI 없이 정리하기"를 눌러 주세요. 표정 영상과 좌표는 보내지 않아요.</li>
+                <li>📈 마음 일지에는 고른 감정 이름과 시작·끝 시각만 남아요.</li>
+              </ul>
+              <button type="button" class="btn btn--primary" id="label-start">시작하기</button>
+            </section>
+
+            <!-- ① 감정 고르기 -->
+            <section id="label-step1" aria-labelledby="label-step1-title" hidden>
+              <h3 class="label-q" id="label-step1-title">① 지금 마음에 가까운 감정을 골라 주세요 (최대 6개)</h3>
+              <div class="label-quads" id="label-quads" role="tablist" aria-label="날씨별 감정"></div>
+              <p class="sim-help" id="label-quad-hint"></p>
+              <div class="label-words" id="label-words" role="tabpanel"></div>
+              <div class="label-picked">
+                <span class="label-picked-title">고른 감정 <b id="label-count">0/6</b></span>
+                <div class="label-chips" id="label-chips"></div>
+                <span class="sim-help" id="label-chips-empty">아직 고른 감정이 없어요.</span>
+              </div>
+              <p class="label-notice" id="label-notice" role="status" aria-live="polite"></p>
+              <div class="label-nav">
+                <button type="button" class="btn btn--ghost btn--small" data-label-quit>그만두기</button>
+                <button type="button" class="btn btn--primary btn--small" id="label-next1" disabled>다음</button>
+              </div>
+            </section>
+
+            <!-- ② 상황 떠올리기 -->
+            <section id="label-step2" aria-labelledby="label-step2-title" hidden>
+              <h3 class="label-q" id="label-step2-title">② 그 감정이 들었던 상황을 떠올려 볼까요?</h3>
+              <p class="label-guide">언제·어디서·누구와·무슨 일이 있었나요?</p>
+              <label class="sr-only" for="label-situation">상황</label>
+              <textarea id="label-situation" class="label-text" rows="3" placeholder="예: 오늘 밤 도서관에서, 혼자 모의고사를 풀다가…"></textarea>
+              <p class="sim-help">한두 문장이면 충분해요. 비워 두고 넘어가도 괜찮아요. 이 글은 저장되지 않아요.</p>
+              <div class="label-nav">
+                <button type="button" class="btn btn--ghost btn--small" data-label-quit>그만두기</button>
+                <button type="button" class="btn btn--ghost btn--small" id="label-prev2">이전</button>
+                <button type="button" class="btn btn--primary btn--small" id="label-next2">다음</button>
+              </div>
+            </section>
+
+            <!-- ③ 생각과 감정 연결 -->
+            <section id="label-step3" aria-labelledby="label-step3-title" hidden>
+              <h3 class="label-q" id="label-step3-title">③ 그때 어떤 생각이 들었나요?</h3>
+              <label class="sr-only" for="label-thought">그때 든 생각</label>
+              <textarea id="label-thought" class="label-text" rows="3" placeholder="예: 이번에도 시간이 모자라면 어떡하지…"></textarea>
+              <p class="label-guide">그 생각과 가장 이어지는 감정을 골라 주세요 (여러 개 가능)</p>
+              <div class="label-chips" id="label-link-chips"></div>
+              <p class="label-ai-note">☁️ "구름이에게 정리 받기"를 누르면 상황과 생각 글, 고른 감정 이름이 AI에 전송돼요. 원하지 않으면 "AI 없이 정리하기"를 눌러 주세요.</p>
+              <div class="label-nav">
+                <button type="button" class="btn btn--ghost btn--small" data-label-quit>그만두기</button>
+                <button type="button" class="btn btn--ghost btn--small" id="label-prev3">이전</button>
+                <button type="button" class="btn btn--ghost btn--small" id="label-finish-local">AI 없이 정리하기</button>
+                <button type="button" class="btn btn--primary btn--small" id="label-finish-ai">구름이에게 정리 받기</button>
+              </div>
+            </section>
+
+            <!-- 구름이 정리 카드 -->
+            <section id="label-result" tabindex="-1" aria-labelledby="label-result-title" hidden>
+              <h3 class="label-q" id="label-result-title">☁️ 구름이의 정리</h3>
+              <p class="label-loading" id="label-loading" role="status" hidden>구름이가 정리하는 중이에요… (최대 10초)</p>
+              <div class="label-crisis" id="label-crisis" role="alert" hidden>
+                <p>많이 힘든 마음이 담겨 있는 것 같아요. 지금은 정리보다 마음을 지키는 게 먼저예요.</p>
+                <p id="label-crisis-text"></p>
+              </div>
+              <div class="label-summary" id="label-summary" hidden>
+                <p class="label-flow"><span class="label-flow-tag">상황 → 생각 → 감정</span><span id="label-sum-text"></span></p>
+                <p class="label-warm" id="label-sum-warm"></p>
+                <p class="label-step-next"><b>작은 다음 행동</b> <span id="label-sum-step"></span></p>
+              </div>
+              <p class="label-sum-words">고른 감정: <span id="label-sum-words"></span></p>
+              <p class="label-delta" id="label-delta" role="status" aria-live="polite"></p>
+              <p class="sim-help" id="label-sum-source"></p>
+              <details class="label-mine">
+                <summary>내가 쓴 글 보기</summary>
+                <p><b>상황</b> <span id="label-mine-situation"></span></p>
+                <p><b>생각</b> <span id="label-mine-thought"></span></p>
+              </details>
+              <div class="label-nav">
+                <button type="button" class="btn btn--ghost btn--small" id="label-copy">복사</button>
+                <button type="button" class="btn btn--ghost btn--small" id="label-again">다시 하기</button>
+                <button type="button" class="btn btn--primary btn--small" id="label-close">닫기 (글 지우기)</button>
+              </div>
+              <p class="sim-help" id="label-copy-status" role="status"></p>
+              <p class="effect-caveat">표정으로 계산한 대략적인 변화이며 인과관계를 의미하지 않아요. 이 정리는 진단이 아니에요.</p>
+            </section>
+          </div>
+
+          <aside class="label-side" aria-label="고른 감정과 표정 위치">
+            <div class="va-map label-map">
+              <svg viewBox="0 0 200 200" role="img" aria-label="고른 감정 단어(◇), 그 평균(◆), 시작 직전 표정(●)의 쾌·각성 위치">
+                <circle cx="100" cy="100" r="90" class="va-circle"/>
+                <line x1="10" y1="100" x2="190" y2="100" class="va-axis"/>
+                <line x1="100" y1="10" x2="100" y2="190" class="va-axis"/>
+                <text x="150" y="58" class="va-quad">햇살</text>
+                <text x="150" y="150" class="va-quad">산들바람</text>
+                <text x="50" y="150" class="va-quad">비</text>
+                <text x="50" y="58" class="va-quad">폭풍</text>
+                <text x="196" y="96" class="va-label" text-anchor="end">쾌</text>
+                <text x="4" y="96" class="va-label" text-anchor="start">불쾌</text>
+                <text x="104" y="8" class="va-label">각성</text>
+                <text x="104" y="198" class="va-label">이완</text>
+                <circle cx="100" cy="100" r="13.5" class="va-fog-zone"/>
+                <g id="label-map-words"></g>
+                <line id="label-map-gap" class="label-map-gap" x1="100" y1="100" x2="100" y2="100"/>
+                <circle id="label-map-face" class="label-map-face" r="6" cx="100" cy="100"/>
+                <rect id="label-map-avg" class="label-map-avg" x="-7" y="-7" width="14" height="14" transform="translate(100 100) rotate(45)"/>
+              </svg>
+            </div>
+            <p class="va-legend"><span class="lg-diamond">◇</span> 고른 단어 · <span class="lg-diamond">◆</span> 평균 · <span class="lg-dot">●</span> 시작 직전 표정</p>
+            <p class="label-map-readout" id="label-map-readout"></p>
+            <p class="label-compare" id="label-compare" role="status" aria-live="polite"></p>
+          </aside>
+        </div>
+      </article>
+
+      <div class="card card--placeholder card--tools-more">
+        <h2 class="card-title">다른 도구</h2>
+        <p class="placeholder-text">호흡 가이드·응원 한마디·음악 분위기는 준비 중이에요.</p>
       </div>
     </section>
 

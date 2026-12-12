@@ -2,7 +2,7 @@
 // API 키는 코드에 넣지 않는다. 화면에서 입력 → sessionStorage(기본) 또는 localStorage(사용자 선택).
 // 키는 요청 헤더(x-goog-api-key)에만 쓰고, 콘솔·화면·패널에 절대 내보내지 않는다.
 // 서버로 가는 것: 동적 System Prompt(감정 숫자 변수) + 사용자가 쓴 글 + 구름이의 이전 답. 영상·이미지·랜드마크는 보내지 않는다.
-import { collectSignals, buildSystemPrompt, analyzeConversation, PERSONAS } from './persona.js';
+import { collectSignals, buildSystemPrompt, analyzeConversation, PERSONAS, markLabelSuggested } from './persona.js';
 import { state } from './state.js';
 
 /* ==================== 설정 상수 ==================== */
@@ -314,11 +314,11 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
 
 // 다른 모듈(textemotion.js)이 같은 모델 호출을 재사용하는 입구: 기본 모델에 한 번만(재시도·예비 모델 없음).
 // 키가 없거나 오프라인 강제면 보내지 않고 오류를 던진다. 반환: 답 텍스트
-export async function requestGeminiOnce(systemPrompt, userText, { timeoutMs = REQUEST_TIMEOUT_MS, json = false } = {}) {
+export async function requestGeminiOnce(systemPrompt, userText, { timeoutMs = REQUEST_TIMEOUT_MS, json = false, label = '글 감정 분석' } = {}) {
   if (isOfflineForced()) throw new ChatError('forced', '오프라인 강제(개발용)라 보내지 않았어요.');
   const apiKey = loadApiKey();
   if (!apiKey) throw new ChatError('nokey', '키가 없어 보내지 않았어요.');
-  return callOnce(GEMINI_MODEL, apiKey, systemPrompt, [{ role: 'user', parts: [{ text: userText }] }], { timeoutMs, json, label: '글 감정 분석' });
+  return callOnce(GEMINI_MODEL, apiKey, systemPrompt, [{ role: 'user', parts: [{ text: userText }] }], { timeoutMs, json, label });
 }
 
 export function isOfflineForced() { return !!state.app.forceOffline; }
@@ -343,11 +343,20 @@ async function callGemini(apiKey, systemPrompt, contents) {
   throw lastErr;
 }
 
-// {"suggestTool": "..."} 태그를 답에서 떼어 낸다 (도구는 다음 단계에서 연결)
-function splitToolTag(text) {
-  const m = text.match(/\{\s*"suggestTool"\s*:\s*"([a-z]+)"\s*\}/);
-  if (!m) return { reply: text, suggestTool: null };
-  return { reply: text.replace(m[0], '').trim(), suggestTool: m[1] };
+// {"suggestTool": "..."} 태그를 답에서 모두 떼어 낸다(화면에 글자로 보이지 않게). 첫 번째 도구 이름만 쓴다.
+// 대소문자(affectLabel)와 코드 블록(```json … ```)으로 감싼 경우도 지운다.
+const TOOL_TAG_RE = /(?:```(?:json)?\s*)?\{\s*"suggestTool"\s*:\s*"([A-Za-z]+)"\s*\}(?:\s*```)?/g;
+export function splitToolTag(text) {
+  const tools = [...text.matchAll(TOOL_TAG_RE)].map((m) => m[1]);
+  if (!tools.length) return { reply: text, suggestTool: null };
+  return { reply: text.replace(TOOL_TAG_RE, '').replace(/\s{2,}/g, ' ').trim(), suggestTool: tools[0] };
+}
+// 이번 답에서 보여 줄 도구 제안: affectLabel은 제안 조건(labelReason)이 있을 때만, 나머지는 제안 단계일 때만
+const KNOWN_TOOLS = ['breathing', 'music', 'cheer', 'affectLabel'];
+function allowedTool(tool, signals) {
+  if (!KNOWN_TOOLS.includes(tool)) return null;
+  if (tool === 'affectLabel') return signals.labelReason ? tool : null;
+  return signals.suggestionAllowed ? tool : null;
 }
 
 function recentContents() {
@@ -371,7 +380,9 @@ export async function sendChat(userText) {
     lastRequest = { ...base, mode: 'offline', model: '-', note };
     const reply = crisis ? CRISIS_MESSAGE : offlineReply(signals);
     history.push({ role: 'model', text: reply });
-    return { reply, mode: 'offline', crisis: false, suggestTool: null, notice: makeNotice(kind, noticeText) };
+    const suggestTool = !crisis && signals.labelReason ? 'affectLabel' : null; // 오프라인 답에도 같은 버튼 (3분 쿨다운)
+    if (suggestTool) markLabelSuggested();
+    return { reply, mode: 'offline', crisis: false, suggestTool, notice: makeNotice(kind, noticeText) };
   };
 
   if (isOfflineForced()) return offline('오프라인 강제(개발용) → 전송하지 않음', 'forced', '오프라인 강제 모드라 미리 쓴 답으로 답해요.');
@@ -386,12 +397,14 @@ export async function sendChat(userText) {
       note: model === GEMINI_MODEL ? `${model}에 전송` : `${GEMINI_MODEL} 실패 → 예비 모델 ${model}에 전송`,
     };
     lastNoticeKind = null; // 연결되면 다음 오류 안내는 다시 처음부터
-    const { reply, suggestTool } = splitToolTag(text);
+    const { reply, suggestTool: rawTool } = splitToolTag(text);
+    const suggestTool = allowedTool(rawTool, signals);
+    if (suggestTool === 'affectLabel') markLabelSuggested();
     history.push({ role: 'model', text: reply });
     const needsSafety = crisis && !/109|1577-0199/.test(reply); // 모델이 위기 안내를 빠뜨리면 따로 덧붙인다
     return {
       reply, mode: 'online', crisis: needsSafety, notice: null,
-      suggestTool: signals.suggestionAllowed ? suggestTool : null,
+      suggestTool,
     };
   } catch (err) {
     const known = err instanceof ChatError;

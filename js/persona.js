@@ -11,6 +11,24 @@ const TREND_DELTA = 0.15;        // 30초 동안 V가 이만큼 이상 바뀌면
 const UNKNOWN = '알 수 없음';
 
 const MODE_NAMES = { weather: '마음 날씨', focus: '집중 모드', tools: '마음 쉼터', timeline: '마음 일지' };
+
+/* ---------- 마음 이름 붙이기 제안 조건 (8단계) ----------
+   ① 감정을 말로 표현하기 어려워할 때("그냥 힘들어", "모르겠어" 등) ② 같은 날씨가 오래 이어질 때.
+   같은 제안은 3분 안에 다시 하지 않는다. 위기 표현이 있으면 제안하지 않는다. */
+export const LABEL_COOLDOWN_MS = 3 * 60 * 1000;
+export const LONG_WEATHER_MS = 5 * 60 * 1000;   // 안개가 아닌 같은 날씨가 5분 이상
+const VAGUE_RE = /그냥\s*(힘들|그래|싫|별로|우울|짜증)|모르겠|잘\s*모르|뭔지\s*모르|어떤\s*기분인지|말로\s*(못|잘\s*못|표현)|설명(을|하기)?\s*(못|어렵|힘들)|복잡해|뒤죽박죽|머리가\s*복잡|애매해|이상한\s*기분|기분이\s*이상/;
+let lastLabelSuggestAt = -Infinity;
+export function markLabelSuggested(now = Date.now()) { lastLabelSuggestAt = now; }
+export function isVagueFeeling(text = '') { return VAGUE_RE.test(text); }
+// 반환: 'vague' | 'longWeather' | null (null이면 제안하지 않음)
+export function labelSuggestReason(lastText, crisis, em = state.emotion, now = Date.now()) {
+  if (crisis || now - lastLabelSuggestAt < LABEL_COOLDOWN_MS) return null;
+  if (isVagueFeeling(lastText)) return 'vague';
+  if (em.weather !== 'fog' && em.weatherSince && now - em.weatherSince >= LONG_WEATHER_MS) return 'longWeather';
+  return null;
+}
+let trackedWeather = null;
 /* ===================================================== */
 
 /* ---------- 페르소나 표 (사용자 설계: 날씨 → 말투와 속도만) ----------
@@ -108,7 +126,7 @@ export function analyzeConversation(userTexts = [], crisis = false) {
   if (suggestionAllowed) stage = 'suggest';
   else if (!crisis && turns <= 1 && !category.negative) stage = 'greeting';
 
-  return { turns, category, studyTalk, helpAsked, suggestionAllowed, stage, stageName: STAGE_NAMES[stage] };
+  return { turns, category, studyTalk, helpAsked, suggestionAllowed, stage, stageName: STAGE_NAMES[stage], lastText: last, crisis };
 }
 
 /* ---------- 최근 30초 쾌(V) 추세 ---------- */
@@ -122,6 +140,10 @@ function sampleTrend() {
   while (vSamples.length && now - vSamples[0].t > TREND_WINDOW_MS) vSamples.shift();
   state.emotion.trend = computeTrend(vSamples);
   state.emotion.persona = choosePersona();
+  if (state.emotion.weather !== trackedWeather) {
+    trackedWeather = state.emotion.weather;
+    state.emotion.weatherSince = Date.now();
+  }
 }
 
 // 최소제곱 기울기(V/초) × 30초 = 구간 동안의 변화량
@@ -201,6 +223,7 @@ export function collectSignals(em = state.emotion, convo = analyzeConversation()
     textCategory: convo.category.name,
     textCategoryKey: convo.category.key,
     suggestionAllowed: convo.suggestionAllowed,
+    labelReason: labelSuggestReason(convo.lastText ?? '', !!convo.crisis, em),
     // 텍스트 감정과 불일치 (textemotion.js가 메시지를 보낼 때 채움)
     textEmotion: em.textEmotion ?? UNKNOWN,
     textValence: fmtSigned(em.textValence),
@@ -279,6 +302,14 @@ export function buildSystemPrompt(s = collectSignals()) {
     lines.push('[표정 신뢰도] 표정 정보가 없거나 확신도가 낮다. 표정을 근거로 말하지 말고 사용자가 쓴 글에만 반응한다.');
   }
 
+  if (s.labelReason) {
+    lines.push(
+      `[감정 이름 붙이기 제안 가능] ${s.labelReason === 'vague' ? '사용자가 지금 감정을 말로 표현하기 어려워하는 것 같다("그냥 힘들어", "모르겠어" 등).' : '같은 마음 날씨가 오래 이어지고 있다.'}`,
+      '- 먼저 공감하고, 원하면 감정에 이름을 붙여 보는 활동을 부드럽게 한 번만 권할 수 있다(예: "지금 마음에 이름을 붙여 보면 조금 정리될 수도 있어요"). 강요하지 않는다.',
+      '- 권했다면 답 맨 끝에 {"suggestTool": "affectLabel"} 태그를 붙인다. 이 태그는 화면에 글자로 보이지 않고 버튼으로 바뀐다.',
+    );
+  }
+
   lines.push(
     '[규칙]',
     '1. 3문장 이내로 답하고, 매번 질문 하나로 끝내서 대화가 이어지게 한다.',
@@ -288,8 +319,10 @@ export function buildSystemPrompt(s = collectSignals()) {
     '5. 사용자보다 한 단계 안정되고 따뜻한 말투로 이끈다. 무리하게 밝게 굴지 않는다.',
     '6. 자해·자살·극단적 표현(예: "죽고 싶다", "사라지고 싶다", "다 끝내고 싶다")이 보이면 다른 규칙보다 먼저, 공감한 뒤 자살예방상담전화 109 또는 정신건강위기상담전화 1577-0199(24시간)에 연락하도록 안내한다. 이때는 공부 제안을 하지 않는다.',
     s.suggestionAllowed
-      ? '[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목을 쓰지 않는다. 제안에 어울리는 도구가 있으면 맨 끝에 하나만 JSON 태그로 붙인다: {"suggestTool": "breathing"} (breathing | naming | music | cheer 중 하나)'
-      : '[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목, JSON 태그를 쓰지 않는다.',
+      ? `[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목을 쓰지 않는다. 제안에 어울리는 도구가 있으면 맨 끝에 하나만 JSON 태그로 붙인다: {"suggestTool": "breathing"} (breathing | music | cheer${s.labelReason ? ' | affectLabel' : ''} 중 하나)`
+      : s.labelReason
+        ? '[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목을 쓰지 않는다. JSON 태그는 위 [감정 이름 붙이기 제안 가능]의 {"suggestTool": "affectLabel"}만 쓸 수 있다.'
+        : '[출력] 답변 문장만 쓴다. 마크다운, 목록, 제목, JSON 태그를 쓰지 않는다.',
   );
   return lines.join('\n');
 }

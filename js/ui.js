@@ -14,6 +14,7 @@ import { startCamera, stopCamera, recalibrate } from './vision.js';
 import { analyzeMessage, textArousal, FACE_WINDOW_MS } from './textemotion.js';
 import { choosePersona } from './persona.js';
 import { recordEvent, EVENT, showJournal, resetJournal } from './timeline.js';
+import { focusAffectLabel } from './affectlabel.js';
 
 const CONSENT_KEY = 'mw_consent';
 const WEATHERS = Object.keys(WEATHER_NAMES);
@@ -674,7 +675,13 @@ function initIncongruenceDev() {
 
 /* ---------- 구름이 채팅 ----------
    화면만 다룬다. 프롬프트·API 호출은 chat.js / persona.js. API 키는 여기서 읽거나 보여 주지 않는다. */
-const TOOL_NAMES = { breathing: '호흡 가이드', naming: '감정 이름 붙이기', music: '음악 분위기', cheer: '응원 문구' };
+const TOOL_NAMES = { breathing: '호흡 가이드', affectLabel: '마음 이름 붙이기', music: '음악 분위기', cheer: '응원 문구' };
+
+// 마음 쉼터의 "마음 이름 붙이기" 카드 열기 (구름이 제안 버튼, 날씨 카드 바로가기)
+export function openAffectLabel() {
+  setMode('tools');
+  focusAffectLabel();
+}
 let chatBusy = false;
 let shownPersona = null;
 let badgeTimer = 0;
@@ -691,6 +698,7 @@ function initChat() {
     input.focus();
   });
   $('signals-copy').addEventListener('click', copyPrompt);
+  $('label-shortcut').addEventListener('click', openAffectLabel);
   $('conn-errors-clear').addEventListener('click', () => { clearApiErrors(); renderApiErrors(); });
   $('conn-test').addEventListener('click', async () => {
     const btn = $('conn-test');
@@ -798,7 +806,15 @@ async function runChat(text) {
     if (res.notice) addMsg('notice', res.notice);
     const bot = addMsg('bot', res.reply);
     recordEvent(EVENT.REPLY, { persona: state.emotion.persona, mode: res.mode }); // 10초 뒤 전후 Δ가 채워진다
-    if (res.suggestTool && TOOL_NAMES[res.suggestTool]) {
+    if (res.suggestTool === 'affectLabel') {
+      // 제안 JSON은 chat.js에서 이미 떼어 냈다. 글자 대신 버튼만 보여 준다
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'btn btn--ghost btn--small chat-tool-btn';
+      go.textContent = '🏷️ 마음 이름 붙이기 해 볼까요?';
+      go.addEventListener('click', openAffectLabel);
+      bot.append(go);
+    } else if (res.suggestTool && TOOL_NAMES[res.suggestTool]) {
       const tag = document.createElement('span');
       tag.className = 'chat-tag';
       tag.textContent = `추천 도구: ${TOOL_NAMES[res.suggestTool]} (마음 쉼터에서 준비 중)`;
@@ -875,6 +891,7 @@ function renderSignals() {
     ['불일치', s.incongruent ? '예 (깊은 공감형)' : '아니오'],
     ['불일치 유형', s.incongruent ? `${s.incongruenceType} (${s.incongruenceTypeName})` : '없음'],
     ['판정 이유', s.incongruenceReason],
+    ['마음 이름 붙이기 제안', s.labelReason === 'vague' ? '가능 (감정을 말로 표현하기 어려워함)' : s.labelReason === 'longWeather' ? '가능 (같은 날씨가 오래 이어짐)' : '아니오 (조건 없음 또는 3분 안에 이미 제안)'],
   ];
   const list = $('signals-list');
   list.replaceChildren(...rows.flatMap(([k, v]) => {

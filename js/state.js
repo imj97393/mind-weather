@@ -14,6 +14,7 @@ export const state = {
     ambiguousValence: false,   // true면 놀람이 1등인데 쾌/불쾌 방향을 알 수 없음 (5단계 챗봇이 되물을 때 사용)
     weatherCause: 'noData',    // quadrant | ambiguousSurprise | center | lowConfidence | noFace | noData — 지금 날씨가 된 이유
     weatherPending: null,      // 바뀌기를 기다리는 날씨 후보(2초 유지되면 확정), 없으면 null
+    weatherSince: 0,           // 지금 날씨가 시작된 시각(Date.now() ms). persona.js가 1초마다 갱신 ("같은 날씨가 길게" 판단)
     focusState: 'focused',     // focused | drowsy | away | restless
     // 텍스트 감정 (state.text의 핵심 값을 같은 이름으로 복사해 둔다. 프롬프트·로그가 state.emotion 하나만 읽게)
     textEmotion: null,         // 기쁨 | 슬픔 | 화남 | 놀람 | 두려움 | 평온 | 중립

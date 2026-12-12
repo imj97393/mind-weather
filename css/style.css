@@ -621,6 +621,79 @@ body.weather-fog { --blur: 18px; }
 .card--placeholder .card-title { font-family: var(--font-brand); font-size: 1.6rem; font-weight: 400; }
 .placeholder-text { margin: 0; color: var(--ink-soft); }
 
+/* ---------- 마음 쉼터: 마음 이름 붙이기 ---------- */
+.card--label { color: var(--ink); outline: none; }
+.card--tools-more { margin-top: 16px; min-height: 0; padding: 18px; }
+.label-steps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+.label-steps li { padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; background: var(--inner-bg); color: var(--ink-soft); border: 1px solid var(--line); }
+.label-steps li.is-done { color: var(--ink); }
+.label-steps li.is-current { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.label-layout { display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px; align-items: start; }
+.label-main section { display: grid; gap: 10px; outline: none; }
+.label-lead { margin: 0; font-size: 1rem; line-height: 1.6; }
+.label-info { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 6px; font-size: 0.86rem; color: var(--ink-soft); }
+.label-q { margin: 0; font-size: 1rem; }
+.label-guide { margin: 0; font-weight: 500; }
+.label-quads { display: flex; flex-wrap: wrap; gap: 6px; }
+.label-quad { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--inner-bg); color: var(--ink); font: inherit; font-size: 0.88rem; cursor: pointer; }
+.label-quad[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.label-words { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.label-word {
+  display: grid; gap: 2px; text-align: left; padding: 8px 10px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--line); border-left: 5px solid var(--q, var(--line)); background: var(--inner-bg); color: var(--ink); font: inherit;
+}
+.label-word b { font-size: 0.95rem; }
+.label-word span { font-size: 0.78rem; color: var(--ink-soft); line-height: 1.4; }
+.label-word[aria-pressed="true"] { background: var(--solid); outline: 2px solid var(--accent); }
+.label-word[aria-pressed="true"] b::after { content: " ✓"; color: var(--accent); }
+.label-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.label-picked-title { font-size: 0.85rem; color: var(--ink-soft); }
+.label-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.label-chip {
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); border-left: 4px solid var(--q, var(--line));
+  background: var(--inner-bg); color: var(--ink); font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.label-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.label-chip--storm, .label-quad--storm, .label-word--storm { --q: #27325f; }
+.label-chip--rain, .label-quad--rain, .label-word--rain { --q: #546a7e; }
+.label-chip--breeze, .label-quad--breeze, .label-word--breeze { --q: #35bfc0; }
+.label-chip--sunny, .label-quad--sunny, .label-word--sunny { --q: #f5b82e; }
+body.weather-storm .label-chip--storm, body.weather-storm .label-word--storm { --q: #8fa2e6; }
+.label-notice { margin: 0; min-height: 1.2em; color: #c2412d; font-size: 0.85rem; font-weight: 500; }
+body.weather-storm .label-notice { color: #ff9a85; }
+.label-text { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--solid); color: var(--ink); font: inherit; resize: vertical; }
+.label-ai-note { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--inner-bg); font-size: 0.82rem; }
+.label-nav { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 4px; }
+.label-nav [data-label-quit] { margin-right: auto; }
+.label-loading { margin: 0; }
+.label-summary { display: grid; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--solid); }
+.label-flow { margin: 0; display: grid; gap: 4px; line-height: 1.6; }
+.label-flow-tag { font-size: 0.75rem; color: var(--ink-soft); }
+.label-warm { margin: 0; font-family: var(--font-brand); font-size: 1.05rem; }
+.label-step-next { margin: 0; }
+.label-step-next b { margin-right: 6px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.78rem; }
+.label-sum-words, .label-delta { margin: 0; font-size: 0.88rem; }
+.label-delta { font-weight: 700; font-variant-numeric: tabular-nums; }
+.label-crisis { padding: 12px 14px; border-radius: 14px; background: #fff4f1; color: #5c1d10; border: 2px solid #c2412d; }
+.label-crisis p { margin: 0 0 6px; }
+.label-mine { font-size: 0.85rem; }
+.label-mine p { margin: 6px 0 0; white-space: pre-wrap; }
+.label-side { display: grid; gap: 6px; }
+.label-map { max-width: 300px; }
+.label-map-word rect { fill: #fff; stroke: #d9480f; stroke-width: 1.4; }
+.label-map-word text { font-size: 7.5px; fill: var(--ink); paint-order: stroke; stroke: var(--inner-bg); stroke-width: 2px; }
+.label-map-avg { fill: #d9480f; stroke: #fff; stroke-width: 1.8; }
+.label-map-face { fill: var(--accent); stroke: #fff; stroke-width: 1.8; }
+.label-map-gap { stroke: #d9480f; stroke-width: 1.6; stroke-dasharray: 4 3; opacity: 0.85; }
+.label-map-readout { margin: 0; font-size: 0.78rem; color: var(--ink-soft); white-space: pre-line; text-align: center; font-variant-numeric: tabular-nums; }
+.label-compare { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--inner-bg); font-size: 0.86rem; line-height: 1.5; }
+.label-compare:empty { display: none; }
+.label-shortcut { align-self: center; }
+.chat-tool-btn { display: inline-block; margin-top: 6px; }
+@media (max-width: 960px) {
+  .label-layout { grid-template-columns: 1fr; }
+}
+
 /* ---------- 마음 일지 ---------- */
 .journal-privacy {
   margin: 0 0 12px; padding: 10px 14px; border-radius: 14px;
