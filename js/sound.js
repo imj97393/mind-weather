@@ -8,15 +8,25 @@ export const FADE_S = 1.2;              // 켜고 끌 때 페이드 시간: 갑�
 export const BUFFER_S = 6;              // 잡음 반복 길이: 짧으면 반복이 귀에 들린다
 export const LOOKAHEAD_S = 1.5;         // 불규칙한 소리를 미리 예약하는 길이: 백그라운드 탭은 타이머가 1초 간격이 된다
 export const SCHEDULE_TICK_MS = 500;
-// 빗소리: 낮은 빗줄기 바탕 + 또렷한 빗방울 + 가끔 먼 천둥 (화이트·핑크처럼 고른 "쉬—"가 아니게)
-export const DROPS_PER_S_RANGE = [8, 20];   // 빗방울 빈도(초당). 몇 초마다 바뀌어 비가 굵어졌다 가늘어진다
-export const THUNDER_EVERY_S = [25, 70];    // 천둥 간격
-export const THUNDER_FIRST_S = [10, 20];    // 첫 천둥(고른 직후에도 알아챌 수 있게 조금 빨리)
-export const THUNDER_GAIN = 0.22;           // 아주 약하게: 놀라지 않게
-// 독서실: 낮은 공기 소리 + 가끔 종이 넘김·딸깍
-export const PAGE_EVERY_S = [20, 60];       // 종이 넘기는 간격
-export const PAGE_FIRST_S = [6, 12];        // 첫 종이 소리
-export const CLICK_EVERY_S = [4, 14];       // 펜·키보드 딸깍 묶음 간격
+// 빗소리: 낮은 빗줄기 바탕(필터 노이즈) + 물방울(사인파 하강음) + 아주 약한 먼 천둥 (9-2c 보정)
+// 9-2c: 노이즈 버스트 빗방울이 "알갱이 튀는 소리"로 들려 → 음높이가 빠르게 내려가는 짧은 사인파로 바꿈
+export const DROPS_PER_S_RANGE = [6, 14];        // 물방울 빈도(초당). 몇 초마다 바뀌어 비가 굵어졌다 가늘어진다
+export const DROP_START_HZ_RANGE = [1300, 2200]; // 물방울 시작 음높이(무작위)
+export const DROP_END_RATIO = 0.5;               // 끝 음높이 = 시작 × 0.5 (예: 1800 → 900Hz)
+export const DROP_LEN_S = [0.03, 0.06];          // 음높이가 내려가는 시간 = 물방울 길이
+export const DROP_GAIN_RANGE = [0.04, 0.1];      // 물방울 최대 크기. 바닥 노이즈 실효값(약 0.09)보다 조금 작게
+export const DROP_ATTACK_S = 0.006;              // 시작 페이드: 0에서 바로 튀면 "틱" 클릭이 생긴다
+export const RAIN_THUNDER_ON = true;             // 천둥이 거슬리면 false로 끈다
+export const THUNDER_EVERY_S = [30, 80];         // 천둥 간격
+export const THUNDER_FIRST_S = [12, 25];         // 첫 천둥
+export const THUNDER_GAIN = 0.12;                // 아주 약하게(9-2b 0.22 → 0.12)
+// 독서실: 아주 낮은 공기 소리 + 가끔 부드러운 종이 넘김 (9-2c: 딸깍·키보드 제거)
+export const LIBRARY_AIR_GAIN = 0.3;             // 공기 소리 크기
+export const PAGE_EVERY_S = [20, 60];            // 종이 넘기는 간격
+export const PAGE_FIRST_S = [8, 15];             // 첫 종이 소리
+export const PAGE_LEN_S = [0.4, 0.8];            // 종이 넘김 길이: 서서히 커졌다 줄어든다
+export const PAGE_GAIN = 0.3;                    // 종이 넘김 최대 크기(작게)
+export const PAGE_CENTER_HZ = [1800, 3200];      // 밴드패스 중심 주파수(무작위)
 // 알림음(종소리): 배경 소리 볼륨 슬라이더와 별개의 고정 크기
 export const CHIME_GAIN = 0.28;             // 음 하나의 최대 크기(중간). 3음이 겹쳐도 1을 넘지 않는다
 export const CHIME_ATTACK_S = 0.05;         // 페이드 인: 갑자기 시작하지 않게
@@ -120,12 +130,24 @@ function burst(ac, out, noise, at, { type = 'bandpass', freq, q = 1, points }) {
   src.stop(at + end + 0.02);
 }
 
-// 빗방울: 밴드패스 잡음 짧은 버스트. 음높이·크기·길이 무작위
-function raindrop(ac, out, noise, at) {
-  const freq = 700 * 6 ** Math.random();                // 700~4200Hz (로그 균등)
-  const dur = 0.012 + Math.random() * 0.03;
-  const amp = 1.2 + Math.random() ** 2 * 4;              // 좁은 밴드패스를 거치면 작아지므로 크게. 대부분 작고 가끔 또렷하게
-  burst(ac, out, noise, at, { freq: [[0, freq]], q: 7, points: [[0.002, amp], [dur, 0.0001]] });
+// 물방울: 사인파 하나가 짧게 "또옥" — 음높이가 빠르게 내려가고 크기도 빠르게 줄어든다.
+// 시작에 짧은 페이드를 넣어 날카로운 클릭(알갱이 소리)이 생기지 않게 한다
+function raindrop(ac, out, at) {
+  const f0 = between(DROP_START_HZ_RANGE);
+  const len = between(DROP_LEN_S);
+  const peak = between(DROP_GAIN_RANGE) * (0.5 + 0.5 * Math.random()); // 대부분 작고 가끔 또렷하게
+  const osc = ac.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(f0, at);
+  osc.frequency.exponentialRampToValueAtTime(f0 * DROP_END_RATIO, at + len);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(peak, at + DROP_ATTACK_S);
+  g.gain.exponentialRampToValueAtTime(0.0005, at + len);
+  g.gain.linearRampToValueAtTime(0, at + len + 0.01);
+  osc.connect(g).connect(out);
+  osc.start(at);
+  osc.stop(at + len + 0.02);
 }
 
 function thunder(ac, out, brown, at) {
@@ -137,22 +159,14 @@ function thunder(ac, out, brown, at) {
   });
 }
 
-// 종이 넘김: 필터 잡음의 주파수가 올라갔다 내려오는 "사락—"
+// 종이 넘김: 밴드패스 잡음이 서서히 커졌다가 서서히 줄어드는 "사—락" 한 번 (0.4~0.8초, 작게)
 function pageTurn(ac, out, noise, at) {
+  const len = between(PAGE_LEN_S);
+  const hz = between(PAGE_CENTER_HZ);
   burst(ac, out, noise, at, {
-    freq: [[0, 1400], [0.25, 4800], [0.6, 2200]], q: 0.9,
-    points: [[0.08, 0.45], [0.2, 0.14], [0.36, 0.55], [0.62, 0.0001]],
+    freq: [[0, hz * 0.8], [len * 0.5, hz], [len, hz * 0.7]], q: 0.8,
+    points: [[len * 0.45, PAGE_GAIN], [len, 0.0001]],
   });
-}
-
-// 펜·키보드: 아주 짧은 딸깍 1~5번
-function clicks(ac, out, noise, at) {
-  const count = 1 + Math.floor(Math.random() * 5);
-  let t = at;
-  for (let i = 0; i < count; i++) {
-    burst(ac, out, noise, t, { freq: [[0, between([1800, 3200])]], q: 2.5, points: [[0.001, between([0.5, 1.1])], [0.014, 0.0001]] });
-    t += between([0.09, 0.28]);
-  }
 }
 
 // 다음 시각이 되면 play를 부르고 gap()만큼 뒤로 미룬다
@@ -178,22 +192,22 @@ export function createSoundscape(ac, type, out) {
   if (type === 'white') bed('white', 1);
   else if (type === 'pink') bed('pink', 1);
   else if (type === 'rain') {
-    const noise = noiseBuffer(ac, 'white');
-    const brown = noiseBuffer(ac, 'brown');
     bed('brown', 0.4, filter(ac, 'lowpass', 900));                              // 낮은 빗줄기
     bed('pink', 0.12, filter(ac, 'highpass', 400), filter(ac, 'lowpass', 2500)); // 옅은 빗발
     let rate = between(DROPS_PER_S_RANGE);
     let rateUntil = 0;
     events.push(every(0.05, () => -Math.log(1 - Math.random()) / rate, (t) => {
       if (t >= rateUntil) { rate = between(DROPS_PER_S_RANGE); rateUntil = t + between([3, 8]); }
-      raindrop(ac, out, noise, t);
+      raindrop(ac, out, t);
     }));
-    events.push(every(between(THUNDER_FIRST_S), () => between(THUNDER_EVERY_S), (t) => thunder(ac, out, brown, t)));
+    if (RAIN_THUNDER_ON) {
+      const brown = noiseBuffer(ac, 'brown');
+      events.push(every(between(THUNDER_FIRST_S), () => between(THUNDER_EVERY_S), (t) => thunder(ac, out, brown, t)));
+    }
   } else if (type === 'library') {
     const noise = noiseBuffer(ac, 'white');
-    bed('brown', 0.35, filter(ac, 'lowpass', 260), filter(ac, 'lowpass', 500)); // 공기·에어컨 저역
+    bed('brown', LIBRARY_AIR_GAIN, filter(ac, 'lowpass', 260), filter(ac, 'lowpass', 500)); // 공기·에어컨 저역
     events.push(every(between(PAGE_FIRST_S), () => between(PAGE_EVERY_S), (t) => pageTurn(ac, out, noise, t)));
-    events.push(every(between([2, 6]), () => between(CLICK_EVERY_S), (t) => clicks(ac, out, noise, t)));
   }
   sources.forEach((s) => s.start());
   return {
