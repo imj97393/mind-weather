@@ -8,11 +8,12 @@ import {
 } from './emotion.js';
 import {
   loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE, testConnection,
+  getApiErrors, clearApiErrors,
 } from './chat.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
 import { analyzeMessage, textArousal, FACE_WINDOW_MS } from './textemotion.js';
 import { choosePersona } from './persona.js';
-import { recordEvent, EVENT, showJournal } from './timeline.js';
+import { recordEvent, EVENT, showJournal, resetJournal } from './timeline.js';
 
 const CONSENT_KEY = 'mw_consent';
 const WEATHERS = Object.keys(WEATHER_NAMES);
@@ -265,6 +266,11 @@ function initCamera() {
     closeConsent();
   });
 
+  // 개인정보 안내·동의 다시 보기 / 닫기 / 철회
+  $('consent-review').addEventListener('click', openConsent);
+  $('consent-close').addEventListener('click', closeConsent);
+  $('consent-withdraw').addEventListener('click', withdrawConsent);
+
   $('camera-toggle').addEventListener('click', onCameraButton);
   $('cam-button').addEventListener('click', onCameraButton);
   $('recalib').addEventListener('click', recalibrate);
@@ -286,9 +292,31 @@ async function onCameraButton() {
   renderTick();
 }
 
+const CONSENT_STATUS_TEXT = {
+  granted: '지금 상태: 카메라 사용에 동의했어요.',
+  declined: '지금 상태: 카메라 없이 쓰는 중이에요(동의하지 않음).',
+};
 function openConsent() {
+  const c = state.app.consent; // null이면 첫 방문(또는 철회 직후): 처음 팝업과 똑같이 보인다
+  const review = c !== null;
+  $('consent-status').hidden = !review;
+  $('consent-status').textContent = CONSENT_STATUS_TEXT[c] ?? '';
+  $('consent-close').hidden = !review;
+  $('consent-withdraw').hidden = !review;
+  $('consent-withdraw-note').hidden = !review;
   $('consent').hidden = false;
   $('consent-agree').focus();
+}
+
+// 동의 철회: 카메라 끄기 + mw_consent 삭제 + 마음 일지 기록(메모리) 초기화. 지우기 전에 확인을 받는다.
+function withdrawConsent() {
+  if (!window.confirm('동의를 철회할까요?\n\n· 카메라를 끄고\n· 이 브라우저에 저장된 동의 기록(mw_consent)을 지우고\n· 마음 일지 기록(메모리)을 모두 지워요.\n\n지운 기록은 되돌릴 수 없어요.')) return;
+  stopCamera();
+  localStorage.removeItem(CONSENT_KEY);
+  state.app.consent = null;
+  resetJournal('동의를 철회해서 카메라를 끄고 기록을 모두 지웠어요. 지금부터 새로 기록해요.');
+  renderTick();
+  openConsent(); // 처음 방문과 같은 상태로 다시 묻는다
 }
 
 function closeConsent() {
@@ -663,6 +691,7 @@ function initChat() {
     input.focus();
   });
   $('signals-copy').addEventListener('click', copyPrompt);
+  $('conn-errors-clear').addEventListener('click', () => { clearApiErrors(); renderApiErrors(); });
   $('conn-test').addEventListener('click', async () => {
     const btn = $('conn-test');
     const out = $('conn-result');
@@ -676,12 +705,31 @@ function initChat() {
     const list = $('conn-next-list');
     list.replaceChildren(...res.nextSteps.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
     $('conn-next').hidden = res.nextSteps.length === 0;
+    renderApiErrors();
     if (res.suggestion) { // 상수는 자동으로 바꾸지 않는다. 바꿀지 사람에게 묻기만 한다
       $('conn-ask').textContent = `이 모델이 지금 더 빠르게 응답해요: ${res.suggestion.model}\njs/chat.js의 GEMINI_MODEL 상수를 "${res.suggestion.model}"로 바꿀까요? 자동으로 바꾸지 않아요. 바꾸려면 Claude Code에 알려 주세요.`;
       $('conn-ask').hidden = false;
     }
     btn.disabled = false;
   });
+}
+
+// 최근 API 오류: 서버 message(키 제외)와 한국어 해설. chat.js가 400 등을 받을 때마다 쌓는다.
+function renderApiErrors() {
+  const list = getApiErrors();
+  $('conn-errors-empty').hidden = list.length > 0;
+  $('conn-errors').replaceChildren(...list.map((e) => {
+    const li = document.createElement('li');
+    const head = document.createElement('span');
+    head.className = 'err-head';
+    const t = e.at;
+    const clock = [t.getHours(), t.getMinutes(), t.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+    head.textContent = `${clock} · ${e.where} · ${e.model} · HTTP ${e.status}${e.statusName ? ` (${e.statusName})` : ''}`;
+    const lines = [`보낸 설정: ${e.settings}`, `서버 메시지: ${e.message || '(없음)'}`];
+    if (e.hint) lines.push(`해설: ${e.hint}`);
+    li.append(head, document.createTextNode(`\n${lines.join('\n')}`));
+    return li;
+  }));
 }
 
 const CONN_ICONS = { run: '⏳', ok: '✅', warn: '⚠️', fail: '❌', skip: '⏭️' };
@@ -763,6 +811,7 @@ async function runChat(text) {
   } finally {
     setChatBusy(false);
     renderSignals();
+    renderApiErrors();
   }
 }
 

@@ -61,6 +61,7 @@
       <span class="badge-dot" aria-hidden="true"></span>온디바이스 처리
     </span>
     <p class="disclaimer">이 서비스는 공부 컨디션을 돌아보는 도구이며, 전문 의료·심리 상담을 대체하지 않습니다.</p>
+    <button type="button" id="consent-review" class="link-btn">개인정보 안내·동의 다시 보기</button>
     <button type="button" id="camera-toggle" class="btn btn--ghost btn--small" aria-pressed="false">카메라 켜기</button>
   </div>
 
@@ -262,6 +263,12 @@
         <p class="sim-help" id="conn-result" role="status">저장된 키로 4단계(도달 → 키 → 모델 → 생성)를 차례로 확인하고, 단계마다 결과와 걸린 시간을 보여 줘요. 키는 어디에도 표시하지 않아요.</p>
         <ol class="conn-steps" id="conn-steps" aria-live="polite"></ol>
         <p class="conn-ask" id="conn-ask" role="status" hidden></p>
+        <div class="conn-errors">
+          <b>최근 API 오류 (키 제외)</b>
+          <p class="sim-help" id="conn-errors-empty">아직 오류가 없어요. 400 같은 오류가 나면 서버가 알려 준 메시지와 한국어 해설이 여기에 쌓여요.</p>
+          <ol class="conn-errors-list" id="conn-errors"></ol>
+          <button type="button" class="btn btn--ghost btn--small" id="conn-errors-clear">오류 기록 지우기</button>
+        </div>
         <div class="conn-next" id="conn-next" hidden>
           <b>다음에 해볼 것</b>
           <ul id="conn-next-list"></ul>
@@ -377,10 +384,14 @@
         <li>카메라는 <strong>언제든 위쪽 버튼으로 끌 수 있어요.</strong></li>
       </ul>
       <p class="consent-note">동의해도 카메라는 바로 켜지지 않아요. "카메라 켜기" 버튼을 눌렀을 때만 켜져요.<br>카메라 없이 시작해도 대화는 할 수 있어요.</p>
+      <p class="consent-status" id="consent-status" role="status" hidden></p>
       <div class="consent-actions">
         <button type="button" class="btn btn--primary" id="consent-agree">동의하기</button>
         <button type="button" class="btn btn--ghost" id="consent-skip">카메라 없이 시작</button>
+        <button type="button" class="btn btn--ghost" id="consent-close" hidden>닫기 (지금 상태 그대로)</button>
+        <button type="button" class="btn btn--danger" id="consent-withdraw" hidden>동의 철회</button>
       </div>
+      <p class="consent-note" id="consent-withdraw-note" hidden>동의 철회: 카메라를 끄고, 이 브라우저에 저장된 동의 기록을 지우고, 마음 일지 기록(메모리)을 모두 지워요. 지우기 전에 한 번 더 물어봐요.</p>
     </div>
   </div>
 </body>

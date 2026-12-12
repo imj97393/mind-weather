@@ -814,6 +814,13 @@ export function showJournal() {
   renderJournal();
 }
 
+// 동의 철회 등에서: 기록을 모두 지우고 화면을 새로 그린다 (확인 창은 부르는 쪽에서 이미 띄웠다)
+export function resetJournal(message) {
+  clearLog();
+  setStatus(message);
+  renderJournal();
+}
+
 export function initTimeline() {
   if (logTimer) return;
   recordTick();
