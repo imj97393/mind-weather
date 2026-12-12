@@ -9,9 +9,9 @@ import {
 import {
   loadApiKey, isKeyRemembered, saveApiKey, clearApiKey, sendChat, getLastRequest, personaName, CRISIS_MESSAGE, testConnection,
   getApiErrors, clearApiErrors, getCallStats, getModelStats, remainingCallsToday, isBudgetLow, budgetSummary,
-  getResponseLog, setQualityMode, getModelNames,
+  getResponseLog, getModelNames,
 } from './chat.js';
-import { loadSaveMode, storeSaveMode, loadQualityMode, storeQualityMode, clockText } from './quota.js';
+import { loadSaveMode, storeSaveMode, clockText } from './quota.js';
 import { startCamera, stopCamera, recalibrate } from './vision.js';
 import { analyzeMessage, applyReplyTextEmotion, textArousal, FACE_WINDOW_MS } from './textemotion.js';
 import { choosePersona } from './persona.js';
@@ -775,10 +775,6 @@ function initIncongruenceDev() {
   state.app.saveCalls = loadSaveMode(); // 새로고침해도 유지 (localStorage mw_save_calls)
   save.checked = state.app.saveCalls;
   save.addEventListener('change', () => { state.app.saveCalls = save.checked; storeSaveMode(save.checked); renderBudget(); });
-  const quality = $('quality-first');
-  setQualityMode(loadQualityMode()); // 새로고침해도 유지 (localStorage mw_quality_first, 기본 꺼짐)
-  quality.checked = state.app.qualityFirst;
-  quality.addEventListener('change', () => { setQualityMode(quality.checked); storeQualityMode(quality.checked); renderModelStats(); renderBudget(); });
   const force = $('force-offline');
   force.checked = state.app.forceOffline;
   force.addEventListener('change', () => { state.app.forceOffline = force.checked; });
@@ -839,7 +835,6 @@ function initChat() {
     connLockedUntil = Date.now() + CONN_TEST_LOCK_MS; // 한 번 누르면 15초 동안 다시 누를 수 없다(한도 보호)
     btn.disabled = true;
     $('conn-next').hidden = true;
-    $('conn-ask').hidden = true;
     out.textContent = '4단계를 차례로 확인하는 중이에요… (길면 1분쯤 걸려요)';
     renderConnSteps([]);
     const res = await testConnection(renderConnSteps); // 단계별 결과·걸린 시간만 받는다. 키는 받지도, 표시하지도 않는다
@@ -849,10 +844,6 @@ function initChat() {
     $('conn-next').hidden = res.nextSteps.length === 0;
     renderApiErrors();
     renderCallStats();
-    if (res.suggestion) { // 상수는 자동으로 바꾸지 않는다. 바꿀지 사람에게 묻기만 한다
-      $('conn-ask').textContent = `이 모델이 지금 더 빠르게 응답해요: ${res.suggestion.model}\njs/chat.js의 GEMINI_MODEL 상수를 "${res.suggestion.model}"로 바꿀까요? 자동으로 바꾸지 않아요. 바꾸려면 Claude Code에 알려 주세요.`;
-      $('conn-ask').hidden = false;
-    }
     lockConnButton();
   });
 }
@@ -900,7 +891,7 @@ function lockConnButton() {
 // 모델 표 (chat.js·quota.js가 센다). 남은 시간이 1초마다 바뀌므로 renderTick에서 바뀔 때만 다시 그린다.
 // 응답한 모델 이름은 이 개발용 패널(표·응답 로그)에만 보여 주고 채팅 화면에는 쓰지 않는다.
 const fmtSec = (ms) => (ms === null || ms === undefined ? '—' : `${(ms / 1000).toFixed(1)}초`);
-const ADAPT_NAMES = { noThinking: '생각 설정 뺌', inlineSystem: '지침을 첫 메시지에', noJson: 'JSON 설정 뺌' };
+const ADAPT_NAMES = { noThinking: '생각 설정 뺌', noJson: 'JSON 설정 뺌' };
 function statusLabel(m) {
   if (m.status === 'notfound') return `찾지 못함${m.source === 'fallback' ? ' (목록 조회 실패)' : m.source === 'unresolved' ? ' (첫 호출 때 확인)' : ''}`;
   if (m.status === 'excluded') return '제외 (한도 0)';
@@ -938,8 +929,8 @@ function renderModelStats() {
   const c = getCallStats();
   const log = getResponseLog();
   const lastOk = log.find((e) => e.ok);
-  const src = { list: '모델 목록에서 확인', cache: '모델 목록에서 확인(이 탭 캐시)', fallback: '목록 조회 실패 → 확인된 이름만', unresolved: '첫 호출 때 목록에서 확인' }[getModelNames().source];
-  $('model-stats-total').textContent = `${state.app.qualityFirst ? '품질 우선' : '기본'} 순서 · 이름: ${src} · 마지막 응답 모델: ${lastOk ? `${lastOk.model} (${fmtSec(lastOk.ms)})` : '—'}\n`
+  const src = { list: '모델 목록에서 확인', cache: '모델 목록에서 확인(이 탭 캐시)', fallback: '목록 조회 실패 → 정해 둔 이름', unresolved: '첫 호출 때 목록에서 확인' }[getModelNames().source];
+  $('model-stats-total').textContent = `이름: ${src} · 마지막 응답 모델: ${lastOk ? `${lastOk.model} (${fmtSec(lastOk.ms)})` : '—'}\n`
     + `이번 세션 총 요청 ${c.total}회 (답변·요약 ${c.generate}회, 연결 진단 ${c.diagnose}회, 모델 목록 ${c.list}회) · 429 ${c.quota429}회`;
   const list = $('model-log');
   if (list) {
@@ -954,7 +945,7 @@ function renderModelStats() {
 
 // 구름이 카드 아래 한 줄: 현재 우선 모델 기준(충분하면 "충분해요", 한도 확인 전이면 숫자를 단정하지 않음)
 function budgetKey() {
-  return JSON.stringify([state.app.saveCalls, state.app.qualityFirst, budgetSummary()]);
+  return JSON.stringify([state.app.saveCalls, budgetSummary()]);
 }
 function renderBudget() {
   const chat = $('budget-chat');

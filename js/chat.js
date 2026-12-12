@@ -7,28 +7,22 @@ import { state } from './state.js';
 import { hasCrisisSignal, CRISIS_MESSAGE } from './crisis.js';
 import {
   budgetCheck, recordCall, markDayExhausted, markMinuteExhausted, excludeModel, isExcluded, markSeen, isSeen,
-  remainingFor, dayUsed, minuteUsed, minuteCapFor, dayCapFor, estimateTokens, clockText, LOW_BUDGET, PLENTY_BUDGET,
+  remainingFor, dayUsed, minuteUsed, minuteCapFor, dayCapFor, clockText, LOW_BUDGET, PLENTY_BUDGET,
 } from './quota.js';
 
 /* ==================== 설정 상수 ==================== */
-// 모델 후보 5개(8단계 보정: 모델 5개 순환). 무료 한도는 사용자가 AI Studio "비율 제한" 페이지에서 확인했다(js/quota.js 맨 위).
-// 정확한 모델 이름은 추측하지 않는다: 실행 중 모델 목록 GET(models.list, 호출 예산에 세지 않음)을 한 번 불러
-// generateContent를 지원하는 모델 중 이름에 match가 들어간 것을 고른다(Stable 우선, 여럿이면 이름이 가장 짧은 것). 결과는 sessionStorage에 캐시.
-// 목록 조회가 실패하면 fallback(이미 확인된 이름: 3.5-flash-lite, 3.6-flash, 3.8-flash)만 쓰고, 나머지는 "찾지 못함".
-// 한도 0인 모델(Gemini 4 Neon/Carbon/Argon, 2 Flash, 3.1 Pro 등)은 후보에 없다. Hydrogen은 쓰지 않기로 했다(사용자 결정).
+// 모델은 Flash-Lite 2개로 고정한다(5개 순환과 "응답 품질 우선" 모드는 삭제: 느린 모델 때문에 오프라인으로 자주 넘어갔다 — 사용자 결정).
+// 무료 한도는 사용자가 AI Studio "비율 제한" 페이지에서 확인했다(js/quota.js 맨 위).
+// 실행 중 모델 목록 GET(models.list, 호출 예산에 세지 않음)을 한 번 불러 두 모델을 실제로 쓸 수 있는지 확인한다
+// (generateContent 지원 + 이름에 match 포함, Stable 우선). 둘 다 없으면 Gemini를 부르지 않고 오프라인으로 답한다.
+// 목록 조회 자체가 실패하면 fallback 이름을 쓴다. 배열 순서가 시도 순서다.
 export const MODEL_CANDIDATES = [
   { id: 'lite35', match: '3.5-flash-lite', fallback: 'gemini-3.5-flash-lite' },
-  { id: 'lite31', match: '3.1-flash-lite', fallback: null },
-  { id: 'flash36', match: '3.6-flash', fallback: 'gemini-3.6-flash' },
-  { id: 'flash38', match: '3.8-flash', fallback: 'gemini-3.8-flash' },
-  { id: 'gemma31', match: 'gemma-4-31b', fallback: null },
+  { id: 'lite31', match: '3.1-flash-lite', fallback: 'gemini-3.1-flash-lite' },
 ];
-// 순서 두 가지: 기본(개발·평소, 하루 500회인 Flash-Lite 먼저) / 품질 우선(시연·캡처용, 개발용 토글)
-export const ORDER_DEFAULT = ['lite35', 'lite31', 'flash36', 'flash38', 'gemma31'];
-export const ORDER_QUALITY = ['flash38', 'flash36', 'lite35', 'lite31', 'gemma31'];
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MODEL_NAMES_KEY = 'mw_model_names'; // sessionStorage: { names: { 후보 id: 모델 이름 | null }, at } — 키·글 없음
-const MODEL_ADAPT_KEY = 'mw_model_adapt'; // sessionStorage: 모델별로 배운 요청 방식 { noThinking: [], inlineSystem: [], noJson: [] }
+const MODEL_ADAPT_KEY = 'mw_model_adapt'; // sessionStorage: 모델별로 배운 요청 방식 { noThinking: [], noJson: [] }
 const LIST_TIMEOUT_MS = 6000;
 const LIST_RETRY_MS = 5 * 60000;          // 목록 조회가 실패하면 5분 동안은 대체 이름으로
 const JSON_FAILS_TO_DEMOTE = 2;           // JSON 파싱 연속 2회 실패 → 우선순위를 뒤로
@@ -53,26 +47,18 @@ export const BUDGET_NONE_TEXT = '지금 쓸 수 있는 AI 모델을 찾지 못�
 const DAY_TEXT = '이 모델은 오늘 한도를 다 썼어요. 내일 다시 시도해 주세요.';
 export const MIN_CALL_GAP_MS = 3000; // 생성 요청 사이 최소 간격 3초
 const CHAT_MAX_OUTPUT_TOKENS = 512;  // 구름이 답변(3문장 + JSON 몇 칸). 생각 토큰도 여기에 포함된다 (이전 1024)
-const CHAT_THINKING = 'minimal';     // 답변은 모델이 받는 가장 낮은 생각 단계로 (3.6 = minimal, 3.8 = low)
+const CHAT_THINKING = 'minimal';     // 답변은 생각 최소(보낼 때는 thinkingLevelFor가 low로 바꾼다)
 const MAX_OUTPUT_TOKENS = 1024;   // 생각(thinking) 토큰도 여기에 포함되므로 넉넉히
 const THINKING_LEVEL = 'low';     // 짧은 대화라 생각은 적게(응답 속도 우선). REST 값은 소문자(공식 문서 예시)
 
-// 모델별로 지원하는 thinkingLevel (공식 문서 aistudio.google.com/docs/thinking 표, 2026-12-12 확인).
-// 지원하지 않는 값을 보내면 400이 날 수 있다. 예: gemini-3.8-flash는 minimal 불가. thinkingBudget과 thinkingLevel을 함께 보내도 400.
-const THINKING_LEVELS = {
-  'gemini-3.8-flash': ['low', 'medium', 'high'],
-  'gemini-3.6-flash': ['minimal', 'low', 'medium', 'high'],
-};
-// 이 모델이 받는 값으로 바꿔 준다. 표에 없는 모델은 minimal만 low로 낮춘다(minimal은 일부 모델이 거부해서).
+// minimal은 일부 모델이 거부해서 low로 낮춰 보낸다. thinkingBudget과 thinkingLevel을 함께 보내면 400.
 export function thinkingLevelFor(model, wanted) {
-  const ok = THINKING_LEVELS[model];
-  if (!ok) return wanted === 'minimal' ? 'low' : wanted;
-  return ok.includes(wanted) ? wanted : ok[0];
+  return wanted === 'minimal' ? 'low' : wanted;
 }
 // 모델별로 400을 받아 배운 요청 방식(이 탭의 sessionStorage에 기억, 이미 배운 것은 유지):
-//   noThinking: thinking 설정을 거부 → 설정 없이 / inlineSystem: systemInstruction을 거부(Gemma 등) → 시스템 프롬프트를 첫 사용자 메시지 앞에
+//   noThinking: thinking 설정을 거부 → 설정 없이
 //   noJson: JSON 응답 형식(responseMimeType)을 거부 → 글로 받고 parseChatJSON이 reply만 꺼낸다
-const ADAPT = { noThinking: new Set(), inlineSystem: new Set(), noJson: new Set() };
+const ADAPT = { noThinking: new Set(), noJson: new Set() };
 function loadAdapt() {
   try {
     const o = JSON.parse(globalThis.sessionStorage?.getItem(MODEL_ADAPT_KEY) ?? '{}') ?? {};
@@ -285,7 +271,7 @@ function sanitize(text) {
 // 400 message → 한국어 해설
 export function explainBadRequest(message = '') {
   const m = String(message);
-  if (/thinking/i.test(m)) return '생각(thinking) 설정을 이 모델이 받지 않아요. 모델마다 지원하는 thinkingLevel이 달라요(예: gemini-3.8-flash는 minimal 불가). 설정을 빼거나 지원하는 값(low 등)으로 보내야 해요.';
+  if (/thinking/i.test(m)) return '생각(thinking) 설정을 이 모델이 받지 않아요. 모델마다 지원하는 thinkingLevel이 달라요. 설정을 빼거나 지원하는 값(low 등)으로 보내야 해요.';
   if (/API key|API_KEY/i.test(m)) return 'API 키 문제예요. 키를 다시 확인해 주세요.';
   if (/max.?output|token/i.test(m)) return '출력 토큰 설정(maxOutputTokens)이 이 모델에서 받아들여지지 않아요.';
   if (/mime|json|schema/i.test(m)) return 'JSON 응답 설정(responseMimeType 등)이 이 모델·요청에서 받아들여지지 않아요.';
@@ -349,12 +335,12 @@ async function waitCallGap() {
 /* ---------- 모델 이름 확인 (models.list, 호출 예산에 세지 않음) ---------- */
 const SKIP_NAME = /image|tts|live|audio|embed|robotics|computer|native/i;
 const isPreviewName = (n) => /preview|exp(?:erimental)?\b|-\d{2}-\d{2}$/i.test(n);
-// 목록에서 후보 하나의 이름을 고른다: generateContent 지원 + 이름에 match 포함(flash는 flash-lite 제외), Stable 우선, 이름이 짧은 것
+// 목록에서 후보 하나의 이름을 고른다: generateContent 지원 + 이름에 match 포함, Stable 우선, 이름이 짧은 것
 export function matchModelName(models, match) {
   const names = (models ?? [])
     .filter((m) => (m?.supportedGenerationMethods ?? []).includes('generateContent'))
     .map((m) => String(m.name ?? '').replace(/^models\//, ''))
-    .filter((n) => n.includes(match) && !SKIP_NAME.test(n) && (match.includes('lite') || !n.includes(`${match}-lite`)));
+    .filter((n) => n.includes(match) && !SKIP_NAME.test(n));
   names.sort((a, b) => (isPreviewName(a) - isPreviewName(b)) || (a.length - b.length) || a.localeCompare(b));
   return names[0] ?? null;
 }
@@ -391,19 +377,13 @@ export async function ensureModelNames(apiKey, { force = false } = {}) {
 }
 export function getModelNames() { return modelNames ?? { names: fallbackNames(), source: 'unresolved' }; }
 
-/* ---------- 순서: 모드 순서 → 마지막 성공 모델을 앞으로 → JSON을 자주 못 지킨 모델은 뒤로 ---------- */
-export const isQualityMode = () => !!state.app.qualityFirst;
-export function setQualityMode(on) {
-  state.app.qualityFirst = !!on;
-  lastSuccessModel = null; // 모드를 바꾸면 그 모드의 순서부터 다시
-}
-function modeIds() { return isQualityMode() ? ORDER_QUALITY : ORDER_DEFAULT; }
-// 지금 모드의 후보 이름(찾지 못한 후보는 빠짐, 같은 이름은 한 번만)
+/* ---------- 순서: MODEL_CANDIDATES 순서 → 마지막 성공 모델을 앞으로 → JSON을 자주 못 지킨 모델은 뒤로 ---------- */
+// 쓸 후보 이름(찾지 못한 후보는 빠짐, 같은 이름은 한 번만)
 export function candidateModels() {
   const { names } = getModelNames();
-  return [...new Set(modeIds().map((id) => names[id]).filter(Boolean))];
+  return [...new Set(MODEL_CANDIDATES.map((c) => names[c.id]).filter(Boolean))];
 }
-// 예전 이름과의 호환: 지금 모드의 후보 목록
+// 예전 이름과의 호환: 후보 목록
 export function activeModels() { return candidateModels(); }
 
 /* ---------- 모델별 상태 (이 탭 메모리) ---------- */
@@ -421,13 +401,12 @@ function logResponse(model, ms, ok, note) {
   responseLog.unshift({ at: new Date(), model, ms, ok, note });
   responseLog.length = Math.min(responseLog.length, MAX_RESPONSE_LOG);
 }
-let lastInputTokens = 0;
 
 export function restLeftMs(model, now = Date.now()) { return Math.max(0, mi(model).restUntil - now); }
 export function isResting(model, now = Date.now()) { return restLeftMs(model, now) > 0; }
 // 이 모델을 지금 쓸 수 없는 이유: 'excluded'(한도 0) | 'day'(오늘 한도 소진·다시 쓸 시각 전) | 'minute'(분당 상한·쉬는 중) | null
-export function blockReason(model, now = Date.now(), inputTokens = lastInputTokens) {
-  const b = budgetCheck(model, now, inputTokens);
+export function blockReason(model, now = Date.now()) {
+  const b = budgetCheck(model, now);
   if (b.reason === 'excluded' || b.reason === 'day') return b.reason;
   if (b.reason === 'minute' || isResting(model, now)) return 'minute';
   return null;
@@ -440,20 +419,20 @@ export function orderedCandidates() {
   return [...order.filter((m) => !demoted.has(m)), ...order.filter((m) => demoted.has(m))];
 }
 // 이번 메시지에서 시도할 순서(쓸 수 있는 모델만)
-export function modelOrder(now = Date.now(), inputTokens = lastInputTokens) {
-  return orderedCandidates().filter((m) => !blockReason(m, now, inputTokens));
+export function modelOrder(now = Date.now()) {
+  return orderedCandidates().filter((m) => !blockReason(m, now));
 }
 // 쓸 수 있는 모델이 없을 때 그 이유: 'none'(후보 없음) | 'day'(모두 소진·제외) | 'minute'(잠깐 기다리면 되는 모델이 있음). 쓸 수 있으면 null
-export function budgetBlocked(now = Date.now(), inputTokens = lastInputTokens) {
-  if (modelOrder(now, inputTokens).length) return null;
+export function budgetBlocked(now = Date.now()) {
+  if (modelOrder(now).length) return null;
   const all = candidateModels();
   if (!all.length) return 'none';
-  return all.every((m) => ['day', 'excluded'].includes(blockReason(m, now, inputTokens))) ? 'day' : 'minute';
+  return all.every((m) => ['day', 'excluded'].includes(blockReason(m, now))) ? 'day' : 'minute';
 }
 // 가장 빨리 다시 쓸 수 있는 시각(모두 막혔을 때 안내용, ms). 없으면 null
 export function nextAvailableAt(now = Date.now()) {
   const times = candidateModels().filter((m) => !isExcluded(m)).map((m) => {
-    const b = budgetCheck(m, now, lastInputTokens);
+    const b = budgetCheck(m, now);
     return Math.max(b.until ?? now, mi(m).restUntil || now);
   });
   return times.length ? Math.min(...times) : null;
@@ -558,23 +537,21 @@ export function _resetModelStates({ names = true } = {}) {
   lastSuccessModel = null;
   demoted.clear();
   responseLog.length = 0;
-  lastInputTokens = 0;
   if (names) { modelNames = null; listFailedAt = -Infinity; }
   for (const set of Object.values(ADAPT)) set.clear();
   loadAdapt();
 }
 
-// 개발용 패널 표: 후보마다(찾지 못한 후보 포함) 이름·상태·오늘/지난 1분 사용과 상한·마지막 응답
+// 개발용 패널 표: 두 모델(찾지 못한 모델 포함) 이름·상태·오늘/지난 1분 사용과 상한·마지막 응답
 export function getModelStats(now = Date.now()) {
   const { names, source } = getModelNames();
   const first = modelOrder(now)[0] ?? null;
-  const ids = modeIds();
-  return ids.map((id) => {
-    const cand = MODEL_CANDIDATES.find((c) => c.id === id);
+  return MODEL_CANDIDATES.map((cand) => {
+    const { id } = cand;
     const model = names[id];
     if (!model) return { id, match: cand.match, model: null, status: 'notfound', source };
     const s = mi(model);
-    const b = budgetCheck(model, now, lastInputTokens);
+    const b = budgetCheck(model, now);
     const block = blockReason(model, now);
     return {
       id, match: cand.match, model, source, ...s,
@@ -582,7 +559,7 @@ export function getModelStats(now = Date.now()) {
       until: b.reason === 'day' ? b.until : null,
       restLeftMs: Math.max(restLeftMs(model, now), b.reason === 'minute' ? b.waitMs : 0),
       dayUsed: dayUsed(model, now), dayCap: dayCapFor(model),
-      minuteUsed: minuteUsed(model, now), minuteCap: minuteCapFor(model, lastInputTokens),
+      minuteUsed: minuteUsed(model, now), minuteCap: minuteCapFor(model),
       seen: isSeen(model), demoted: demoted.has(model),
       adapt: Object.entries(ADAPT).filter(([, v]) => v.has(model)).map(([k]) => k),
       last429: s.last429 ? { ...s.last429 } : null,
@@ -603,16 +580,8 @@ export function retryDelayMs(body, retryAfterHeader) {
 /* ---------- Gemini 호출 ---------- */
 // 요청을 딱 한 번 보낸다(같은 모델 재시도 없음). 보내는 것: systemInstruction(텍스트) + contents(대화 글). 다른 데이터는 넣지 않는다.
 // opts.timeoutMs: 이 요청의 대기 시간, opts.deadline: 메시지 전체 예산이 끝나는 시각(performance.now 기준), opts.json: JSON으로 답하게
-// 시스템 프롬프트를 첫 사용자 메시지 앞에 붙인다(systemInstruction을 받지 않는 모델용). 안전 규칙은 같은 프롬프트라 그대로 적용된다
-export function inlineSystemPrompt(systemPrompt, contents) {
-  const out = contents.map((c) => ({ ...c, parts: c.parts.map((p) => ({ ...p })) }));
-  const first = out.find((c) => c.role === 'user');
-  if (first) first.parts[0].text = `[지침]\n${systemPrompt}\n\n[사용자 메시지]\n${first.parts[0].text}`;
-  return out;
-}
 async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
   const useThinking = !ADAPT.noThinking.has(model);
-  const inline = ADAPT.inlineSystem.has(model);
   const useJson = !!opts.json && !ADAPT.noJson.has(model);
   const level = thinkingLevelFor(model, opts.thinking ?? THINKING_LEVEL);
   const maxTokens = opts.maxTokens ?? MAX_OUTPUT_TOKENS;
@@ -621,9 +590,7 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
     ...(useThinking ? { thinkingConfig: { thinkingLevel: level } } : {}),
     ...(useJson ? { responseMimeType: 'application/json' } : {}),
   };
-  const payload = inline
-    ? { contents: inlineSystemPrompt(systemPrompt, contents), generationConfig }
-    : { systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig };
+  const payload = { systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig };
   await waitCallGap();
   let timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
   if (opts.deadline) timeoutMs = Math.min(timeoutMs, opts.deadline - performance.now());
@@ -665,15 +632,11 @@ async function callOnce(model, apiKey, systemPrompt, contents, opts = {}) {
     logResponse(model, ms, false, `HTTP ${res.status}`);
     logApiError({
       where: opts.label ?? '구름이 답변', model, status: res.status, body,
-      settings: `${useThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=${maxTokens}${useJson ? ', JSON 모드' : ''}${inline ? ', 시스템 프롬프트를 첫 메시지에' : ''}`,
+      settings: `${useThinking ? `thinkingLevel=${level}` : 'thinkingConfig 없음'}, maxOutputTokens=${maxTokens}${useJson ? ', JSON 모드' : ''}`,
     });
     // 400으로 거부된 설정을 배운다: 기억해 두고 부른 쪽이 같은 모델로 한 번 더 보낸다(요청 수에 포함). 다음 요청부터는 처음부터 그 방식으로
     const msg = String(body?.error?.message ?? '');
     if (res.status === 400) {
-      if (!inline && /system.?instruction|developer instruction/i.test(msg)) {
-        learn('inlineSystem', model);
-        throw new ChatError('adapt', '시스템 프롬프트를 첫 메시지 앞에 붙여 다시 보내요.', 400);
-      }
       if (useThinking && /thinking/i.test(msg)) {
         learn('noThinking', model);
         throw new ChatError('adapt', '생각 설정을 빼고 다시 보내요.', 400);
@@ -727,15 +690,18 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 // 429 → 그 모델은 쉬는 중(분당/일일) → 다음 모델. 시간 초과 → 30초 쉼 → 다음 모델. 404·5xx·빈 답 → 다음 모델.
 // 키·요청 형식·네트워크 문제는 모델을 바꿔도 같으니 바로 멈춘다. 모든 모델이 쉬는 중이거나 호출 예산(quota.js)이 없으면 요청 없이 'budget'.
 const BUDGET_TEXTS = { day: BUDGET_DAY_TEXT, minute: BUDGET_MINUTE_TEXT, none: BUDGET_NONE_TEXT };
+// 안내 문구 + 다시 쓸 수 있는 시각("약 HH:MM 이후 다시 가능해요")
+function budgetNotice(why, now = Date.now()) {
+  const at = why === 'none' ? null : nextAvailableAt(now);
+  return at && at > now ? `${BUDGET_TEXTS[why]} ${clockText(at, now)} 이후 다시 가능해요.` : BUDGET_TEXTS[why];
+}
 function restingError() {
   const why = budgetBlocked() ?? 'minute';
-  const err = new ChatError('budget', BUDGET_TEXTS[why]);
+  const err = new ChatError('budget', budgetNotice(why));
   err.budget = why;
   return err;
 }
-const contentsText = (contents) => contents.map((c) => c.parts.map((p) => p.text ?? '').join('')).join('\n');
 async function callGemini(apiKey, systemPrompt, contents, opts = {}) {
-  lastInputTokens = estimateTokens(systemPrompt + contentsText(contents)); // Gemma 분당 상한(입력이 크면 12회)에 쓴다
   const order = modelOrder();
   if (!order.length) throw restingError();
   const deadline = performance.now() + MESSAGE_BUDGET_MS;
@@ -756,6 +722,7 @@ async function callGemini(apiKey, systemPrompt, contents, opts = {}) {
       idx += 1;
     }
   }
+  if (lastErr?.kind === 'quota' && budgetBlocked() === 'day') throw restingError(); // 두 모델 모두 소진: 다시 쓸 시각을 안내
   if (lastErr?.kind === 'quota') throw new ChatError('quota', { day: DAY_TEXT, zero: ZERO_TEXT }[lastErr.quota?.kind] ?? QUOTA_TEXT, 429);
   if (!lastErr && budgetBlocked()) throw restingError();
   throw lastErr ?? restingError();
@@ -843,9 +810,8 @@ export async function sendChat(userText) {
   if (isSaveMode()) return offline('AI 호출 절약 모드 → 전송하지 않음', 'save', 'AI 호출 절약 모드라 미리 쓴 답으로 답해요.');
   if (!apiKey) return offline('API 키가 없어 전송하지 않음', 'nokey', '키가 없어 오프라인 모드로 답해요.');
   await ensureModelNames(apiKey); // 첫 메시지 전에 한 번 모델 이름 확인(목록 GET, 호출 예산에 세지 않음)
-  lastInputTokens = estimateTokens(systemPrompt + contentsText(recentContents()));
   const blocked = budgetBlocked(); // 호출 예산: 쓸 수 있는 모델이 없으면 Gemini를 부르지 않는다
-  if (blocked) return offline(`쓸 수 있는 모델 없음(${blocked}) → 전송하지 않음`, `budget-${blocked}`, BUDGET_TEXTS[blocked]);
+  if (blocked) return offline(`쓸 수 있는 모델 없음(${blocked}) → 전송하지 않음`, `budget-${blocked}`, budgetNotice(blocked));
 
   const t0 = performance.now();
   try {
@@ -969,7 +935,7 @@ const NEXT_KEY = [
   '키에 사용 제한(HTTP 리퍼러·IP)이 걸려 있으면 풀거나 이 사이트 주소를 허용하세요.',
 ];
 const NEXT_MODEL = [
-  '개발용 패널 모델 표에서 "찾지 못함"인 후보를 확인하세요. 후보 이름은 js/chat.js 맨 위 MODEL_CANDIDATES의 match로 찾아요.',
+  '개발용 패널 모델 표에서 "찾지 못함"인 모델을 확인하세요. 모델 이름은 js/chat.js 맨 위 MODEL_CANDIDATES의 match로 찾아요.',
   '공식 모델 문서에서 현재 이름을 한 번 더 확인하세요.',
 ];
 const NEXT_GENERATE = [
@@ -988,8 +954,7 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   ];
   const [reach, key, model, gen] = steps;
   const set = (step, status, detail, ms = null) => { Object.assign(step, { status, detail, ms }); onUpdate(steps); };
-  // suggestion: { model } — 기본 모델 대신 이 모델이 더 빠를 때. 상수는 자동으로 바꾸지 않고 사용자에게 묻기만 한다
-  const finish = (summary, nextSteps, suggestion = null) => ({ ok: steps.every((x) => x.status === 'ok' || x.status === 'warn'), summary, steps, nextSteps, suggestion });
+  const finish = (summary, nextSteps) => ({ ok: steps.every((x) => x.status === 'ok' || x.status === 'warn'), summary, steps, nextSteps });
   const skipRest = (from, why) => steps.slice(from).forEach((x) => { if (x.status !== 'ok') { x.status = 'skip'; x.detail = why; } });
 
   const apiKey = loadApiKey();
@@ -1034,22 +999,22 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   else if (r1.status === 429) set(key, 'warn', '키는 맞는데 요청 한도에 걸렸어요(HTTP 429). 잠시 뒤 다시 해 보세요.', r1.ms);
   else set(key, 'warn', `키 확인이 분명하지 않아요 (HTTP ${r1.status}${errStatus(r1)}). 서버가 바쁘거나 일시적인 문제일 수 있어요.`, r1.ms);
 
-  /* ③ 모델: 모델 목록(GET, 호출 예산에 세지 않음)을 다시 불러 후보 5개의 정확한 이름을 확인하고 캐시를 새로 쓴다 */
-  set(model, 'run', '모델 목록에서 후보 이름을 확인하는 중…');
+  /* ③ 모델: 모델 목록(GET, 호출 예산에 세지 않음)을 다시 불러 두 모델의 정확한 이름을 확인하고 캐시를 새로 쓴다 */
+  set(model, 'run', '모델 목록에서 두 모델을 확인하는 중…');
   const t3 = performance.now();
   const resolved = await ensureModelNames(apiKey, { force: true });
   const modelMs = Math.round(performance.now() - t3);
   const lines = MODEL_CANDIDATES.map((c) => {
     const n = resolved.names[c.id];
-    if (!n) return `${c.match}: 찾지 못함${resolved.source === 'fallback' ? ' (목록 조회 실패, 확인된 이름이 없는 후보)' : ''}`;
+    if (!n) return `${c.match}: 찾지 못함${resolved.source === 'fallback' ? '' : ''}`;
     const b = blockReason(n);
     const tag = { excluded: ' · 제외(한도 0)', day: ' · 오늘 한도 소진', minute: ' · 쉬는 중' }[b] ?? '';
     return `${c.match}: ${n}${resolved.source === 'fallback' ? ' (대체 이름)' : ''}${tag}`;
   });
   const foundCount = MODEL_CANDIDATES.filter((c) => resolved.names[c.id]).length;
   const head3 = resolved.source === 'fallback'
-    ? '모델 목록을 받지 못해 이미 확인된 이름만 써요.'
-    : `모델 목록에서 후보 ${foundCount}/${MODEL_CANDIDATES.length}개를 찾았어요 (${isQualityMode() ? '품질 우선' : '기본'} 순서).`;
+    ? '모델 목록을 받지 못해 정해 둔 이름으로 시도해요.'
+    : `모델 목록에서 ${foundCount}/${MODEL_CANDIDATES.length}개를 찾았어요.`;
   set(model, !foundCount ? 'fail' : resolved.source === 'fallback' || foundCount < MODEL_CANDIDATES.length ? 'warn' : 'ok', `${head3}\n${lines.join('\n')}`, modelMs);
 
   // ④에서 쓸 순서: 구름이 답변과 같은 순서, 쉬는 중·소진·제외·찾지 못한 모델은 뺀다
@@ -1057,7 +1022,7 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
   if (!usable.length) {
     const why = budgetBlocked() ?? 'none';
     set(gen, 'skip', why === 'none' ? '쓸 수 있는 모델을 찾지 못해 건너뛰었어요.' : `호출 예산이 없어 건너뛰었어요(요청을 보내지 않음). ${why === 'day' ? '모든 후보가 오늘 한도를 다 썼거나 제외됐어요.' : '지난 1분 상한에 닿았거나 쉬는 중이에요.'}`);
-    return finish(BUDGET_TEXTS[why], why === 'none' ? NEXT_MODEL : []);
+    return finish(budgetNotice(why), why === 'none' ? NEXT_MODEL : []);
   }
   const useModel = usable[0];
   const second = usable[1] ?? null;
@@ -1066,7 +1031,7 @@ export async function testConnection(onUpdate = () => {}, { reachMs = DIAG_REACH
      호출 예산을 아끼려고 한 번의 테스트에서 모델당 생성 요청은 1회만 보낸다(생각 설정 400이어도 다시 보내지 않고 다음부터 빼고 보낸다). */
   set(gen, 'run', `${useModel}에 짧은 요청을 보내는 중…`);
   const attempt = async (name, limitMs) => {
-    const level = thinkingLevelFor(name, 'minimal'); // 모델이 받는 가장 낮은 단계 (3.8은 minimal 불가 → low)
+    const level = thinkingLevelFor(name, 'minimal'); // 가장 낮은 단계
     const send = async (withThinking) => {
       await waitCallGap();
       mi(name).calls += 1;

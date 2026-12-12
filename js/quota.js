@@ -1,7 +1,6 @@
-// Gemini 호출 예산 (8단계 보정: 호출 예산 관리 → 모델 5개 순환·소진 시각 저장)
+// Gemini 호출 예산 (8단계 보정. 모델 2개로 축소)
 // 무료 등급 한도(사용자가 AI Studio "비율 제한" 페이지에서 직접 확인, 2026-12-12):
-//   gemini-3.5-flash-lite·gemini-3.1-flash-lite: 분당 15, 하루 500 / gemini-3.6-flash·3.8-flash: 분당 5, 하루 20
-//   Gemma 4 31B·26B: 분당 30, 하루 14,400, 분당 토큰 16K. 일일 한도는 태평양 시간(America/Los_Angeles) 자정에 초기화.
+//   gemini-3.5-flash-lite·gemini-3.1-flash-lite: 각각 분당 15, 하루 500. 일일 한도는 태평양 시간(America/Los_Angeles) 자정에 초기화.
 // 우리 상한은 실제 한도의 약 80~90%로 둔다(아래 MODEL_LIMITS). 상한에 닿으면 그 모델은 부르지 않는다.
 // 저장(localStorage, 모델 이름·날짜·횟수·시각만. 키·글 내용은 저장하지 않는다):
 //   mw_quota_day      { 모델: { date: 'YYYY-MM-DD'(태평양 시간), count } }
@@ -10,28 +9,10 @@
 //   mw_quota_seen     [ 모델 ]                                  ← 한 번이라도 응답(성공·429)을 받아 한도가 확인된 모델
 // 분당 카운터는 메모리에만(60초짜리라 새로고침해도 괜찮다). 이 브라우저에서 보낸 요청만 센다.
 
-/* ---------- 모델별 한도 테이블 ---------- */
-export const MODEL_LIMITS = {
-  lite: { rpm: 15, rpd: 500, minuteCap: 12, dayCap: 450 },
-  flash: { rpm: 5, rpd: 20, minuteCap: 4, dayCap: 18 },
-  gemma: { rpm: 30, rpd: 14400, tpm: 16000, minuteCap: 24, dayCap: 12000, minuteCapLarge: 12 },
-};
-// Gemma는 분당 토큰 16K: 한 요청의 입력이 이보다 크면(16K ÷ 24회 ≈ 666토큰에서 여유를 둠) 분당 12회로 낮춘다
-export const GEMMA_LARGE_INPUT_TOKENS = 500;
-export function familyOf(model) {
-  const m = String(model);
-  if (/gemma/i.test(m)) return 'gemma';
-  if (/flash-lite/i.test(m)) return 'lite';
-  return 'flash'; // 모르는 모델은 가장 빡빡한 flash 한도로
-}
-export const limitsFor = (model) => MODEL_LIMITS[familyOf(model)];
-export function minuteCapFor(model, inputTokens = 0) {
-  const L = limitsFor(model);
-  return L.minuteCapLarge && inputTokens > GEMMA_LARGE_INPUT_TOKENS ? L.minuteCapLarge : L.minuteCap;
-}
-export const dayCapFor = (model) => limitsFor(model).dayCap;
-// 입력 토큰 어림: 한국어는 대략 2글자에 1토큰으로 잡는다(정확한 값이 아니라 분당 상한을 고르는 데만 쓴다)
-export const estimateTokens = (text) => Math.ceil(String(text ?? '').length / 2);
+/* ---------- 한도 (두 Flash-Lite 모델 공통, 모델마다 따로 센다) ---------- */
+export const MODEL_LIMITS = { rpm: 15, rpd: 500, minuteCap: 12, dayCap: 450 };
+export const minuteCapFor = () => MODEL_LIMITS.minuteCap;
+export const dayCapFor = () => MODEL_LIMITS.dayCap;
 
 export const MINUTE_WINDOW_MS = 60000;
 export const LOW_BUDGET = 3;     // 쓸 수 있는 모델의 남은 호출 합이 이 수 이하면 "적음"
@@ -41,7 +22,8 @@ const UNTIL_KEY = 'mw_quota_until';
 const EXCLUDED_KEY = 'mw_quota_excluded';
 const SEEN_KEY = 'mw_quota_seen';
 const SAVE_MODE_KEY = 'mw_save_calls';
-const QUALITY_KEY = 'mw_quality_first';
+const OLD_QUALITY_KEY = 'mw_quality_first'; // 삭제한 "응답 품질 우선" 토글의 저장값
+const KEPT_MODEL_RE = /gemini-3\.[15]-flash-lite/; // 지금 쓰는 모델. 그 밖의 기록은 지운다
 const TIME_ZONE = 'America/Los_Angeles';
 
 /* ---------- 시계·저장소 (테스트에서 가짜로 바꿀 수 있게) ---------- */
@@ -120,8 +102,8 @@ function recent(model, t) {
   return list;
 }
 export function minuteUsed(model, t = clock()) { return recent(model, t).length; }
-export function minuteWaitMs(model, t = clock(), inputTokens = 0) {
-  const cap = minuteCapFor(model, inputTokens);
+export function minuteWaitMs(model, t = clock()) {
+  const cap = minuteCapFor(model);
   const list = recent(model, t);
   if (list.length < cap) return 0;
   return Math.max(0, list[list.length - cap] + MINUTE_WINDOW_MS - t);
@@ -161,11 +143,11 @@ export function markSeen(model) {
 export const isSeen = (model) => readJSON(SEEN_KEY, []).includes(model);
 
 // 지금 이 모델에 보내도 되는지. reason: 'excluded' | 'day' | 'minute' | null
-export function budgetCheck(model, t = clock(), inputTokens = 0) {
+export function budgetCheck(model, t = clock()) {
   if (isExcluded(model)) return { ok: false, reason: 'excluded', waitMs: Infinity, until: null };
   const until = dayBlockedUntil(model, t);
   if (until !== null) return { ok: false, reason: 'day', waitMs: until - t, until };
-  const waitMs = minuteWaitMs(model, t, inputTokens);
+  const waitMs = minuteWaitMs(model, t);
   if (waitMs > 0) return { ok: false, reason: 'minute', waitMs, until: t + waitMs };
   return { ok: true, reason: null, waitMs: 0, until: null };
 }
@@ -176,8 +158,19 @@ function loadFlag(key) { try { return storage?.getItem(key) === '1'; } catch { r
 function storeFlag(key, on) { try { storage?.setItem(key, on ? '1' : '0'); } catch { /* 이번 탭에서는 동작 */ } }
 export const loadSaveMode = () => loadFlag(SAVE_MODE_KEY);
 export const storeSaveMode = (on) => storeFlag(SAVE_MODE_KEY, on);
-export const loadQualityMode = () => loadFlag(QUALITY_KEY);
-export const storeQualityMode = (on) => storeFlag(QUALITY_KEY, on);
+
+/* ---------- 예전 저장값 정리 (앱을 열 때 한 번): 삭제한 토글 값과 제거한 모델의 기록 ---------- */
+export function cleanupStorage() {
+  try { storage?.removeItem(OLD_QUALITY_KEY); } catch { /* 저장이 막혀 있으면 지울 것도 없다 */ }
+  for (const key of [DAY_KEY, UNTIL_KEY, EXCLUDED_KEY, SEEN_KEY]) {
+    const list = key === EXCLUDED_KEY || key === SEEN_KEY;
+    const v = readJSON(key, list ? [] : {});
+    const kept = list ? v.filter((m) => KEPT_MODEL_RE.test(m)) : Object.fromEntries(Object.entries(v).filter(([m]) => KEPT_MODEL_RE.test(m)));
+    const before = list ? v.length : Object.keys(v).length;
+    if (before !== (list ? kept.length : Object.keys(kept).length)) writeJSON(key, kept);
+  }
+}
+cleanupStorage();
 
 /* ---------- 표시용: "약 HH:MM 이후" (사용자 PC 시각, 날짜가 다르면 "내일") ---------- */
 export function clockText(ms, t = clock()) {
