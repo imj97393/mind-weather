@@ -31,9 +31,21 @@ export const EVENT = Object.freeze({
   WEATHER_CHANGE: 'weatherChange', // data: { from, to }
   BASELINE: 'baseline',         // data: { reason }
   CONFUSION: 'confusion',       // data: { heldS, count5m, source } — 혼란 신호(표정 신호일 뿐, 이해도가 아님)
+  POMODORO: 'pomodoro',         // data: { action: start|end|breakStart, round, ... } — end에는 집중 시간 요약 숫자
 });
 const EVENT_TYPES = new Set(Object.values(EVENT));
 const EVENT_ICONS = { incongruence: '🎭', chat: '💬', tool: '🔧', confusion: '🤔' }; // 차트에 표시하는 이벤트
+const POMODORO_ACTIONS = { start: { name: '뽀모도로 시작', icon: '🍅' }, end: { name: '뽀모도로 종료', icon: '🏁' }, breakStart: { name: '휴식 시작', icon: '☕' } };
+const iconOf = (ev) => (ev.type === 'pomodoro' ? POMODORO_ACTIONS[ev.data.action]?.icon : EVENT_ICONS[ev.type]);
+const nameOf = (ev) => (ev.type === 'pomodoro' ? POMODORO_ACTIONS[ev.data.action]?.name ?? '뽀모도로' : EVENT_NAMES[ev.type]);
+const POMODORO_END = { done: '끝까지 마침', skip: '건너뜀', reset: '초기화' };
+function pomodoroDetail(d) {
+  if (d.action === 'start') return `집중 ${d.round}회차; ${d.minutes}분`;
+  if (d.action === 'breakStart') return `${d.long ? '긴 휴식' : '짧은 휴식'}; ${d.minutes}분`;
+  const head = `집중 ${d.round}회차; ${POMODORO_END[d.reason] ?? d.reason}; 실제 ${Math.round((d.elapsedMs ?? 0) / 1000)}초`;
+  if (d.focusRatio === null || d.focusRatio === undefined) return `${head}; 집중 상태 측정 안 함`;
+  return `${head}; 집중 상태 ${d.focusRatio}%; 졸림 ${d.drowsyCount}회; 자리 비움 ${d.awayCount}회; 측정 안 함 ${Math.round(d.unmeasuredMs / 1000)}초${d.simulated ? '; 시뮬레이션' : ''}`;
+}
 const EVENT_NAMES = {
   incongruence: '불일치 감지', chat: '대화', reply: '구름이 답변', tool: '도구',
   weatherChange: '날씨 전환', baseline: '기준선 보정', confusion: '혼란 신호',
@@ -337,6 +349,8 @@ function eventDetail(ev) {
       return `이유: ${CSV_BASELINE[d.reason] ?? d.reason ?? '알 수 없음'}`;
     case EVENT.CONFUSION:
       return `혼란 신호(눈썹 찌푸림+눈 가늘게, 이해도 아님); ${d.heldS ?? '?'}초 유지; 최근 5분 ${d.count5m ?? '?'}회${d.source === 'sim' ? '; 시뮬레이션' : ''}`;
+    case EVENT.POMODORO:
+      return pomodoroDetail(d);
     default:
       return '';
   }
@@ -358,7 +372,7 @@ function csvRow(r) {
     r.focusState ? (CSV_FOCUS[r.focusState] ?? r.focusState) : '',
     r.focusScore, r.riskScore,
     CSV_MODE[r.mode] ?? r.mode,
-    evs.map((e) => EVENT_NAMES[e.type]).join(' | '),
+    evs.map(nameOf).join(' | '),
     evs.map(eventDetail).join(' | '),
   ];
 }
@@ -403,7 +417,12 @@ export function clearLog() {
   generation += 1;
   startAt = performance.now();
   lastWeather = null;
+  clearListeners.forEach((fn) => fn());
 }
+
+// 기록을 지울 때 함께 지울 것(집중 모드의 집중 시간 요약)
+const clearListeners = [];
+export function onJournalClear(fn) { clearListeners.push(fn); }
 
 /* ---------- 6. 데모 로그 (개발용: 인터넷·카메라 없이 그래프 확인·캡처) ----------
    지금까지의 기록 뒤에 5분을 이어 붙이고, 실제 기록 시계는 5분 앞으로 민다(시간이 겹치지 않게).
@@ -608,18 +627,19 @@ const journalPlugin = {
       ctx.font = '15px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(EVENT_ICONS[ev.type], px, iconY);
+      ctx.fillText(iconOf(ev), px, iconY);
     }
     ctx.restore();
   },
 };
 
 function eventLines(ev) {
-  const lines = [`${EVENT_ICONS[ev.type] || ''} ${EVENT_NAMES[ev.type]}${ev.demo ? ' (데모)' : ''} · ${fmtTimeOfDay(ev.ts)}`];
+  const lines = [`${iconOf(ev) || ''} ${nameOf(ev)}${ev.demo ? ' (데모)' : ''} · ${fmtTimeOfDay(ev.ts)}`];
   const d = ev.data;
   if (ev.type === EVENT.INCONGRUENCE) lines.push(`유형: ${INCONGRUENCE_NAMES[d.type] || d.type || '—'}`);
   if (ev.type === EVENT.CHAT) lines.push(`글 감정: ${d.textEmotion ?? '—'} (V ${fmtSigned(d.textV)})`);
   if (ev.type === EVENT.CONFUSION) lines.push(`표정 신호일 뿐 이해도가 아니에요 · 최근 5분 ${d.count5m ?? '—'}회`);
+  if (ev.type === EVENT.POMODORO) lines.push(...pomodoroDetail(d).split('; '));
   if (ev.type === EVENT.TOOL) {
     lines.push(`${d.name ?? '도구'} ${d.phase === 'start' ? '시작' : '종료'}${d.completed === false ? ' (중간에 그만둠)' : ''}`);
     if (d.words?.length) lines.push(`고른 감정: ${d.words.join(', ')}`);
@@ -720,7 +740,7 @@ function updateCharts(rows, viewEvents, summary) {
   const last = log.length ? log[log.length - 1].t : 0;
   const xMin = range === 'recent' ? Math.max(rows.length ? rows[0].t : 0, last - RECENT_RANGE_S) : (rows.length ? rows[0].t : 0);
   const xMax = Math.max(xMin + 10, last);
-  const marks = viewEvents.filter((e) => EVENT_ICONS[e.type]);
+  const marks = viewEvents.filter((e) => iconOf(e));
 
   // 가까운 이벤트끼리 겹치지 않게 줄(lane)을 나눈다: 1초 안에 같이 기록되는 대화·불일치가 대표적
   const areaW = Math.max(200, (lineChart.chartArea ? lineChart.chartArea.width : (lineChart.width || 0) - 60));
@@ -813,7 +833,7 @@ export function renderJournal() {
   const summary = summarize();
   renderSummary(summary);
   const cnt = (type) => viewEvents.filter((e) => e.type === type).length;
-  $('journal-legend').textContent = `${EVENT_ICONS.incongruence} ${cnt(EVENT.INCONGRUENCE)} · ${EVENT_ICONS.chat} ${cnt(EVENT.CHAT)} · ${EVENT_ICONS.tool} ${cnt(EVENT.TOOL)} · ${EVENT_ICONS.confusion} ${cnt(EVENT.CONFUSION)} · 배경색 = 날씨`;
+  $('journal-legend').textContent = `${EVENT_ICONS.incongruence} ${cnt(EVENT.INCONGRUENCE)} · ${EVENT_ICONS.chat} ${cnt(EVENT.CHAT)} · ${EVENT_ICONS.tool} ${cnt(EVENT.TOOL)} · ${EVENT_ICONS.confusion} ${cnt(EVENT.CONFUSION)} · 🍅 ${viewEvents.filter((e) => e.type === EVENT.POMODORO && e.data.action === 'start').length} · 배경색 = 날씨`;
   updateCharts(rows, viewEvents, summary);
   renderEffects();
   document.querySelectorAll('#journal-range [data-range]').forEach((b) => {

@@ -915,3 +915,83 @@ body.weather-storm .effect-down { color: #ff9a85; }
 .budget-dev { margin-top: 8px; }
 .budget-list { margin: 4px 0 0; padding-left: 18px; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .budget-list li.is-blocked { color: #b45309; }
+
+/* ---------- 집중 모드: 어두운 독서실 (9-2단계) — 날씨와 상관없이 읽히게 색을 고정 ---------- */
+.room {
+  --ink: #eef2fb; --ink-soft: #aab6d0; --inner-bg: rgba(255, 255, 255, 0.07); --solid: rgba(255, 255, 255, 0.14);
+  --line: #4a5878; --accent: #5b9be0;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px;
+  padding: 18px; border-radius: 26px; color: var(--ink);
+  background: radial-gradient(120% 90% at 50% 20%, #2b3656 0%, #161d31 55%, #10151f 100%);
+  box-shadow: var(--shadow);
+}
+.room-card {
+  display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.room-side { display: flex; flex-direction: column; gap: 16px; }
+.room .btn--ghost { background: var(--solid); color: var(--ink); border-color: var(--line); }
+.room .btn:disabled { opacity: 0.45; cursor: default; }
+.room .btn[aria-pressed="true"] { background: var(--accent); color: #0d1220; font-weight: 700; }
+.room-sub { margin: 0; font-size: 0.8rem; color: var(--ink-soft); }
+.room input[type="number"] {
+  width: 4.4em; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--inner-bg); color: var(--ink); font: inherit;
+}
+.pomo-dial { position: relative; width: min(100%, 280px); margin: 0 auto; }
+.pomo-dial svg { display: block; width: 100%; height: auto; }
+.pomo-track { fill: none; stroke: var(--solid); stroke-width: 10; }
+.pomo-ring { fill: none; stroke: #7fb6ff; stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset 0.3s linear, stroke 0.4s; }
+.room-timer[data-phase="short"] .pomo-ring, .room-timer[data-phase="long"] .pomo-ring { stroke: #8fd6b0; }
+.pomo-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.pomo-phase { font-size: 0.9rem; color: var(--ink-soft); }
+.pomo-time { font-size: 3.4rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.pomo-buttons, .noise-buttons { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.pomo-settings { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 0.9rem; }
+.pomo-banner { margin: 0; padding: 8px 12px; border-radius: 12px; background: #ffe7a8; color: #2a2206; font-size: 0.9rem; text-align: center; }
+.room-timer.is-done { animation: room-done 1.6s ease-in-out 3; }
+@keyframes room-done { 50% { border-color: #ffe7a8; box-shadow: 0 0 34px rgba(255, 231, 168, 0.55); } }
+.mode-tab.has-alert::after { content: " ●"; color: #e0873d; }
+.noise-volume { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; }
+.noise-volume input { flex: 1; min-width: 0; }
+.noise-volume output { min-width: 2em; text-align: right; font-variant-numeric: tabular-nums; }
+.session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.session-list li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 12px; background: var(--inner-bg); font-size: 0.85rem; }
+.session-list small { color: var(--ink-soft); }
+.room-cloud { align-items: stretch; justify-content: center; }
+.cloud-big { width: min(100%, 380px); margin: 0 auto; }
+.cloud-small { width: 46px; flex: 0 0 auto; align-self: center; margin-left: auto; }
+
+/* 구름이: 표정 5종은 겹쳐 두고 투명도로 부드럽게 바꾼다 */
+.cloudy svg { display: block; width: 100%; height: auto; overflow: visible; }
+.cl-shape { fill: #fdfeff; stroke: #9dbbe6; stroke-width: 3; stroke-linejoin: round; }
+.cl-curl { fill: none; stroke: #9dbbe6; stroke-width: 4; stroke-linecap: round; }
+.cl-cheek { fill: #ffb7bd; opacity: 0.6; }
+.cl-eye, .cl-mouth { fill: #25324d; }
+.cl-glint { fill: #fff; }
+.cl-line { fill: none; stroke: #25324d; stroke-width: 4; stroke-linecap: round; }
+.cl-arm { fill: none; stroke: #fdfeff; stroke-width: 11; stroke-linecap: round; filter: drop-shadow(0 0 2px #9dbbe6) drop-shadow(0 0 1px #9dbbe6); }
+.cl-spark { fill: #ffd45c; }
+.cl-z { fill: #9dbbe6; font: 700 22px var(--font-brand); }
+.cl-z--small { font-size: 15px; }
+.cl-face { opacity: 0; visibility: hidden; transition: opacity 0.6s ease, visibility 0.6s; }
+.cloudy[data-expression="calm"] .cl-face--calm,
+.cloudy[data-expression="cheer"] .cl-face--cheer,
+.cloudy[data-expression="concern"] .cl-face--concern,
+.cloudy[data-expression="wake"] .cl-face--wake,
+.cloudy[data-expression="rest"] .cl-face--rest { opacity: 1; visibility: visible; }
+.cl-body { animation: cl-float 6s ease-in-out infinite; transform-origin: 100px 140px; }
+.cloudy[data-expression="cheer"] .cl-body { animation-duration: 2.6s; }
+.cloudy[data-expression="rest"] .cl-body { animation-duration: 8s; }
+.cloudy[data-expression="wake"] .cl-body { animation: cl-stretch 2.4s ease-in-out infinite; }
+@keyframes cl-float { 50% { transform: translateY(-6px); } }
+@keyframes cl-stretch { 45% { transform: scale(0.97, 1.08); } }
+@media (max-width: 960px) {
+  .room { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .room-cloud { order: -1; }
+  .cloud-big { width: min(100%, 260px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cl-body, .room-timer.is-done { animation: none !important; }
+  .cl-face, .pomo-ring { transition: none; }
+}

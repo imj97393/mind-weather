@@ -38,10 +38,17 @@ export const RESTLESS_YAW_STD_DEG = 7;       // 좌우로 고개를 계속 돌�
 export const RESTLESS_POS_STD = 3;           // 머리 위치(얼굴 모델 단위, 약 cm) 표준편차 3 이상: 몸을 계속 움직임
 export const RESTLESS_MIN_MS = 5000;         // 10초 창에 얼굴이 5초 이상 있어야 계산
 // --- 혼란 신호 (이해도가 아니다) ---
-// browDown(AU4 눈썹 내림) + eyeSquint(AU7 눈 가늘게)가 함께 3초 이상 유지 → "혼란을 시사하는 표정 신호" 1회.
+// browDown(AU4 눈썹 내림)과 eyeSquint(AU7 눈 가늘게)가 함께 3초 이상 유지 → "혼란을 시사하는 표정 신호" 1회.
 // 표정으로 이해도를 직접 잴 수 없다. 집중해서 노려보거나, 눈이 부시거나, 화가 나도 같은 모양이 된다. 그래서 "혼란 신호"라고만 부른다.
-export const CONFUSION_BROW_TH = 0.25;       // 기준선 뺀 browDown
-export const CONFUSION_SQUINT_TH = 0.2;      // 기준선 뺀 eyeSquint
+// 9-2단계 완화: 9-1 실제 카메라 시험에서 찌푸리고 4초를 유지해도 거의 안 잡혔다.
+//   이전 조건은 "browDown ≥ 0.25 그리고 eyeSquint ≥ 0.2"를 3초 동안 모든 프레임에서 만족해야 했다
+//   (한 신호가 약하거나 한 프레임만 흔들려도 처음부터 다시 셈).
+//   지금: 두 신호가 각각 최소값 이상이고 합이 문턱 이상(한쪽이 약해도 다른 쪽이 보완), 짧은 끊김(깜빡임 정도)은 허용.
+//   오탐 방지: 최소값을 둘 다 요구한다(웃으면 eyeSquint만 오르고, 눈썹만 찡그리면 browDown만 오름). 지속 시간 3초는 그대로.
+//   실제 카메라에서의 효과는 확인하지 못했다. 개발용 패널의 browDown·eyeSquint 값을 보고 조정한다.
+export const CONFUSION_MIN_EACH = 0.12;      // 기준선 뺀 browDown·eyeSquint 각각의 최소값
+export const CONFUSION_SUM_TH = 0.4;         // 두 값의 합 문턱 (이전 조건의 합 0.45보다 소폭 낮음)
+export const CONFUSION_GAP_MS = 300;         // 이 시간 이하의 끊김은 이어진 것으로 본다(깜빡임 0.1~0.4초, 인식 잡음)
 export const CONFUSION_MS = 3000;
 // --- 공통 ---
 export const COUNT_WINDOW_MS = 5 * 60 * 1000; // 하품·자리 비움·혼란 신호 횟수: 최근 5분
@@ -135,6 +142,7 @@ export class FocusTracker {
     this.noFaceSince = null;
     this.awayCounted = false;
     this.confSince = null;
+    this.confLastHit = null; // 혼란 조건을 마지막으로 만족한 시각 (짧은 끊김 허용용)
     this.confCounted = false;
     this.last = null;        // 마지막 프레임의 보정 값(개발용 표시)
     this.state = 'unknown';
@@ -232,16 +240,19 @@ export class FocusTracker {
       this.yawnCounted = false;
     }
 
-    if (brow >= CONFUSION_BROW_TH && squint >= CONFUSION_SQUINT_TH) {
+    // 끊김이 허용 시간보다 길면(탭 전환 포함) 처음부터 다시 센다
+    if (this.confSince !== null && t - this.confLastHit > CONFUSION_GAP_MS) {
+      this.confSince = null;
+      this.confCounted = false;
+    }
+    if (brow >= CONFUSION_MIN_EACH && squint >= CONFUSION_MIN_EACH && brow + squint >= CONFUSION_SUM_TH) {
       this.confSince ??= t;
+      this.confLastHit = t;
       if (!this.confCounted && t - this.confSince >= CONFUSION_MS) {
         this.confusions.push(t);
         this.confCounted = true;
         this.onConfusion?.({ heldS: Math.round((t - this.confSince) / 100) / 10, count5m: this.countSince(this.confusions, t) });
       }
-    } else {
-      this.confSince = null;
-      this.confCounted = false;
     }
 
     this.last = { eye, jaw, brow, squint, pitch, yaw, headDown, closed };
@@ -340,6 +351,8 @@ export class FocusTracker {
       noFaceSec: Math.round(noFaceDur / 100) / 10,
       restlessIndex: restlessIndex === null ? null : Math.round(restlessIndex * 100) / 100,
       headDown,
+      browDown: this.last ? Math.round(this.last.brow * 100) / 100 : null,   // 기준선 뺀 AU4
+      eyeSquint: this.last ? Math.round(this.last.squint * 100) / 100 : null, // 기준선 뺀 AU7
     };
   }
 
@@ -397,6 +410,7 @@ function emptyFocus(source = null) {
     state: 'unknown', score: null, perclos: null, yawnCount5m: 0, awayCount5m: 0,
     confusion: { active: false, count5m: 0 }, headPitch: null, source, since: null,
     rawState: 'unknown', reason: '카메라 꺼짐', pending: null, eyeClosure: null, closedSec: 0, noFaceSec: 0, restlessIndex: null, headDown: false,
+    browDown: null, eyeSquint: null,
   };
 }
 

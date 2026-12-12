@@ -7,6 +7,7 @@ import { initTimeline } from './timeline.js';
 import { initDictionary } from './dictionary.js';
 import { startFocusLoop, setConfusionHandler } from './focus.js';
 import { recordEvent, EVENT } from './timeline.js';
+import { initFocusView } from './focusview.js';
 
 initVision();
 startAffectLoop(); // V-A·날씨 계산 (100ms마다)
@@ -16,3 +17,4 @@ initTimeline(); // 마음 일지: 1초마다 로그(메모리에만), 탭이 보
 initDictionary(); // 감정 사전: 단어 둘러보기 + 마음 이름 붙이기 (글은 저장하지 않음)
 setConfusionHandler((d) => recordEvent(EVENT.CONFUSION, d)); // 혼란 신호 → 마음 일지 이벤트(🤔)
 startFocusLoop(); // 집중 상태 판정 (200ms마다 state.focus 갱신, 9-1단계)
+initFocusView(); // 집중 모드 화면: 포모도로·구름이·배경 소리 (9-2단계)

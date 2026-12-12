@@ -192,6 +192,7 @@
         <article class="card card--chat" aria-labelledby="chat-title">
           <div class="card-head">
             <h2 class="card-title" id="chat-title">공부 메이트 구름이</h2>
+            <span class="cloud-small" id="cloud-small"></span>
             <span class="persona-badge" id="persona-badge" aria-live="polite">지금 모드: <b id="persona-name">질문으로 확인하는 탐색형</b></span>
           </div>
           <div class="chat-log" id="chat-log" aria-live="polite">
@@ -338,9 +339,67 @@
 
     <!-- ② 집중 모드 -->
     <section class="mode-panel" id="mode-focus" role="tabpanel" aria-labelledby="tab-focus" hidden>
-      <div class="card card--placeholder">
-        <h2 class="card-title">집중 모드</h2>
-        <p class="placeholder-text">준비 중</p>
+      <div class="room">
+        <article class="room-card room-timer" id="pomo-card" data-phase="focus" aria-labelledby="pomo-title">
+          <h2 class="card-title" id="pomo-title">포모도로 타이머</h2>
+          <p class="pomo-banner" id="pomo-banner" role="status" hidden></p>
+          <div class="pomo-dial">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+              <circle class="pomo-track" cx="100" cy="100" r="92"/>
+              <circle class="pomo-ring" id="pomo-ring" cx="100" cy="100" r="92" transform="rotate(-90 100 100)"/>
+            </svg>
+            <div class="pomo-center">
+              <span class="pomo-phase" id="pomo-phase" aria-live="polite">집중 시간 · 대기</span>
+              <span class="pomo-time" id="pomo-time" role="timer">25:00</span>
+            </div>
+          </div>
+          <p class="room-sub" id="pomo-round"></p>
+          <div class="pomo-buttons">
+            <button type="button" class="btn btn--primary" id="pomo-start">시작</button>
+            <button type="button" class="btn btn--ghost" id="pomo-pause" disabled>일시정지</button>
+            <button type="button" class="btn btn--ghost" id="pomo-skip">건너뛰기</button>
+            <button type="button" class="btn btn--ghost" id="pomo-reset">초기화</button>
+          </div>
+          <div class="pomo-settings">
+            <label>집중 <input type="number" id="pomo-focus-min" min="15" max="50" step="1"> 분</label>
+            <label>휴식 <input type="number" id="pomo-break-min" min="3" max="15" step="1"> 분</label>
+            <small class="room-sub">집중 15~50분, 휴식 3~15분. 진행 중에 바꾸면 다음 구간부터 적용돼요.</small>
+          </div>
+          <label class="check"><input type="checkbox" id="pomo-chime"> 끝날 때 부드러운 알림음 (켜면 한 번 들려줘요)</label>
+        </article>
+
+        <article class="room-card room-cloud" aria-label="구름이와 집중 상태">
+          <div class="cloud-big" id="cloud-big"></div>
+          <div class="focus-chip" id="fm-chip" data-state="unknown">
+            <span class="focus-icon" id="fm-icon" aria-hidden="true">📷</span>
+            <span class="focus-label">집중 상태 <strong id="fm-state">카메라 꺼짐</strong></span>
+            <span class="focus-track" id="fm-meter" role="meter" aria-label="집중 점수 (추정)" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><span class="focus-fill" id="fm-fill"></span></span>
+            <span class="focus-score" id="fm-score">—</span>
+            <span class="focus-confusion" id="fm-confusion" title="눈썹 찌푸림과 눈 가늘게 뜸이 3초 넘게 이어졌어요. 이해도가 아니라 표정 신호일 뿐이에요." hidden></span>
+            <small class="focus-note" id="fm-note"></small>
+          </div>
+        </article>
+
+        <div class="room-side">
+          <article class="room-card" aria-labelledby="noise-title">
+            <h2 class="card-title" id="noise-title">배경 소리</h2>
+            <div class="noise-buttons" id="noise-buttons" role="group" aria-label="배경 소리 고르기">
+              <button type="button" class="btn btn--ghost btn--small" data-noise="off" aria-pressed="true">끔</button>
+              <button type="button" class="btn btn--ghost btn--small" data-noise="white" aria-pressed="false">화이트 노이즈</button>
+              <button type="button" class="btn btn--ghost btn--small" data-noise="pink" aria-pressed="false">핑크 노이즈</button>
+              <button type="button" class="btn btn--ghost btn--small" data-noise="rain" aria-pressed="false">빗소리</button>
+            </div>
+            <label class="noise-volume">볼륨 <input type="range" id="noise-volume" min="0" max="100" step="1" value="20"> <output id="noise-volume-value" for="noise-volume">20</output></label>
+            <label class="check"><input type="checkbox" id="noise-keep" checked> 탭을 떠나도 소리 유지</label>
+            <p class="room-sub">볼륨을 낮게 시작하세요. 소리는 이 브라우저에서 직접 만들어요.</p>
+            <p class="room-sub" id="noise-status" role="status">소리 꺼짐</p>
+          </article>
+          <article class="room-card" aria-labelledby="session-title">
+            <h2 class="card-title" id="session-title">집중 시간 요약</h2>
+            <p class="room-sub" id="sum-empty">집중 시간이 끝나면 여기에 숫자로 남아요. 새로고침하면 사라져요.</p>
+            <ul class="session-list" id="session-list" aria-live="polite"></ul>
+          </article>
+        </div>
       </div>
     </section>
 
@@ -512,7 +571,7 @@
       <article class="card journal-line-card" aria-labelledby="journal-line-title">
         <div class="card-head">
           <h2 class="card-title" id="journal-line-title">마음의 흐름 (쾌·각성)</h2>
-          <span class="journal-legend" id="journal-legend" title="🎭 불일치 감지 · 💬 대화 · 🔧 도구 시작·종료 · 🤔 혼란 신호(이해도 아님) (보고 있는 범위의 개수)">🎭 0 · 💬 0 · 🔧 0 · 🤔 0 · 배경색 = 날씨</span>
+          <span class="journal-legend" id="journal-legend" title="🎭 불일치 감지 · 💬 대화 · 🔧 도구 시작·종료 · 🤔 혼란 신호(이해도 아님) · 🍅 뽀모도로(시작 횟수, 🏁 종료 ☕ 휴식) (보고 있는 범위의 개수)">🎭 0 · 💬 0 · 🔧 0 · 🤔 0 · 배경색 = 날씨</span>
         </div>
         <p class="journal-chart-error" id="journal-chart-error" role="status" hidden></p>
         <div class="journal-line-wrap">

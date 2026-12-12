@@ -203,7 +203,7 @@ function pick(name, list) { // 같은 목록은 돌려 가며 쓴다
   return list[i];
 }
 
-function offlineReply(signals) {
+export function offlineReply(signals) { // export: 답변 규칙 테스트(tests/)용
   const cat = signals.textCategoryKey;
   if (signals.incongruent) { // 불일치면 날씨 페르소나보다 깊은 공감형이 먼저, 문장은 유형별
     const type = OFFLINE_INCONGRUENT[signals.incongruenceTypeKey] ? signals.incongruenceTypeKey : 'weak';
