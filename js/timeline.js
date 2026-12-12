@@ -7,6 +7,7 @@
 import { state } from './state.js';
 import { WEATHER_NAMES, EMOTION_NAMES } from './emotion.js';
 import { PERSONAS } from './persona.js';
+import { STAGE_NAMES, TONE_NAMES, RISK_PART_NAMES } from './risk.js';
 
 /* ==================== 설정 상수 ==================== */
 export const LOG_INTERVAL_MS = 1000;   // 로그 간격: 1초에 한 줄
@@ -32,12 +33,29 @@ export const EVENT = Object.freeze({
   BASELINE: 'baseline',         // data: { reason }
   CONFUSION: 'confusion',       // data: { heldS, count5m, source } — 혼란 신호(표정 신호일 뿐, 이해도가 아님)
   POMODORO: 'pomodoro',         // data: { action: start|end|breakStart, round, ... } — end에는 집중 시간 요약 숫자
+  INTERVENTION: 'intervention', // data: { action: show|dismiss|open, stage(1~3), kind, tone, cause, score, sim } — show에서 Δ 측정 (9-3)
 });
 const EVENT_TYPES = new Set(Object.values(EVENT));
 const EVENT_ICONS = { incongruence: '🎭', chat: '💬', tool: '🔧', confusion: '🤔' }; // 차트에 표시하는 이벤트
 const POMODORO_ACTIONS = { start: { name: '뽀모도로 시작', icon: '🍅' }, end: { name: '뽀모도로 종료', icon: '🏁' }, breakStart: { name: '휴식 시작', icon: '☕' } };
-const iconOf = (ev) => (ev.type === 'pomodoro' ? POMODORO_ACTIONS[ev.data.action]?.icon : EVENT_ICONS[ev.type]);
+const INTERVENTION_ICON = '☁️';
+const iconOf = (ev) => {
+  if (ev.type === 'pomodoro') return POMODORO_ACTIONS[ev.data.action]?.icon;
+  if (ev.type === 'intervention') return ev.data.action === 'show' ? INTERVENTION_ICON : undefined; // 닫기·열기는 차트에 그리지 않는다
+  return EVENT_ICONS[ev.type];
+};
 const nameOf = (ev) => (ev.type === 'pomodoro' ? POMODORO_ACTIONS[ev.data.action]?.name ?? '뽀모도로' : EVENT_NAMES[ev.type]);
+const INTERVENTION_ACTIONS = { show: '보여 줌', dismiss: '사용자가 닫음(같은 단계 15분 쉬기)', open: '감정 사전 열기 누름' };
+function interventionDetail(d) {
+  const parts = [`${d.stage}단계 ${STAGE_NAMES[d.stage] ?? ''}`.trim(), INTERVENTION_ACTIONS[d.action] ?? d.action];
+  if (d.action === 'show') {
+    if (d.stage >= 2 && d.tone) parts.push(`말투: ${TONE_NAMES[d.tone] ?? d.tone}`);
+    if (d.cause) parts.push(`주원인: ${RISK_PART_NAMES[d.cause] ?? d.cause}`);
+    if (typeof d.score === 'number') parts.push(`위험 점수 ${d.score}`);
+  }
+  if (d.sim) parts.push('시뮬레이션');
+  return parts;
+}
 const POMODORO_END = { done: '끝까지 마침', skip: '건너뜀', reset: '초기화' };
 function pomodoroDetail(d) {
   if (d.action === 'start') return `집중 ${d.round}회차; ${d.minutes}분`;
@@ -48,7 +66,7 @@ function pomodoroDetail(d) {
 }
 const EVENT_NAMES = {
   incongruence: '불일치 감지', chat: '대화', reply: '구름이 답변', tool: '도구',
-  weatherChange: '날씨 전환', baseline: '기준선 보정', confusion: '혼란 신호',
+  weatherChange: '날씨 전환', baseline: '기준선 보정', confusion: '혼란 신호', intervention: '구름이 개입',
 };
 const INCONGRUENCE_NAMES = { masking: '밝은 표정 + 힘든 말', calm: '잔잔한 표정 + 힘든 말', reverse: '무거운 표정 + 괜찮다는 말', weak: '조금 다름' };
 
@@ -68,9 +86,11 @@ const MAX_LANES = 4;
 const ICON_GAP_PX = 22;     // 이 거리보다 가까우면 같은 줄에 두지 않고 엇갈린다
 const V_COLOR = '#e8743b';
 const A_COLOR = '#3f7fd0';
+const RISK_COLOR = '#8a5cc4';
 
 // CSV는 한국어 머리글·값으로 낸다 (엑셀에서 바로 읽을 수 있게). 내부 로그 필드 이름(t, valence 등)은 그대로.
-export const CSV_HEADERS = ['측정시각', '경과초', '감정', '쾌', '각성', '확신도', '날씨', '집중상태', '집중점수', '위험점수', '모드', '이벤트', '이벤트상세'];
+// 위험점수 = 실제 신호 점수(판단 보류·카메라 꺼짐이면 빈칸), 위험점수(시뮬레이션) = 개발용 시뮬레이션 값(실제와 섞지 않으려고 열을 나눔)
+export const CSV_HEADERS = ['측정시각', '경과초', '감정', '쾌', '각성', '확신도', '날씨', '집중상태', '집중점수', '위험점수', '위험점수(시뮬레이션)', '모드', '이벤트', '이벤트상세'];
 const CSV_WEATHER = { sunny: '햇살', breeze: '산들바람', rain: '비', storm: '폭풍', fog: '안개' };
 const CSV_FOCUS = { focused: '집중', drowsy: '졸림', away: '자리 비움', restless: '산만', unknown: '알 수 없음' };
 const CSV_MODE = { weather: '마음 날씨', focus: '집중 모드', dictionary: '감정 사전', timeline: '마음 일지' };
@@ -78,7 +98,7 @@ const CSV_SOURCE = { dict: '사전', gemini: 'Gemini', demo: '데모' };
 const CSV_BASELINE = { cameraStart: '카메라 시작', manual: '직접 다시 맞춤' };
 
 /* ---------- 1. 기록 (메모리만) ---------- */
-const log = [];      // { t, emotion, valence, arousal, confidence, weather, focusState, focusScore, riskScore, mode, event, events, demo }
+const log = [];      // { t, emotion, valence, arousal, confidence, weather, focusState, focusScore, riskScore, riskSim, mode, event, events, demo }
 const events = [];   // { id, t, type, data, weather, v, a, demo, loop }
 let pendingEvents = []; // 다음 로그 줄에 붙일 이벤트
 let startAt = performance.now();
@@ -123,7 +143,8 @@ function recordTick() {
     weather: em.weather,
     focusState,
     focusScore,
-    riskScore: typeof em.riskScore === 'number' ? em.riskScore : null,
+    riskScore: typeof em.riskScore === 'number' ? em.riskScore : null, // 실제 신호 점수만 (9-3)
+    riskSim: typeof state.risk.sim?.score === 'number' ? state.risk.sim.score : null, // 개발용 시뮬레이션 값은 따로
     mode: state.app.mode,
     event: pendingEvents.length ? pendingEvents.map((e) => e.type).join('|') : null,
     events: pendingEvents,
@@ -179,7 +200,8 @@ export function recordEvent(type, data = {}) {
 
 /* ---------- 2. Affective Loop Δ ---------- */
 function measuresLoop(ev) {
-  return ev.type === EVENT.REPLY || (ev.type === EVENT.TOOL && ev.data.phase === 'end');
+  return ev.type === EVENT.REPLY || (ev.type === EVENT.TOOL && ev.data.phase === 'end')
+    || (ev.type === EVENT.INTERVENTION && ev.data.action === 'show');
 }
 
 // 직전 구간의 끝(B): 답변은 답이 나온 시점 T. 도구는 같은 이름의 시작 시점(PLAN 3.7 "사용 전 10초"),
@@ -351,6 +373,8 @@ function eventDetail(ev) {
       return `혼란 신호(눈썹 찌푸림+눈 가늘게, 이해도 아님); ${d.heldS ?? '?'}초 유지; 최근 5분 ${d.count5m ?? '?'}회${d.source === 'sim' ? '; 시뮬레이션' : ''}`;
     case EVENT.POMODORO:
       return pomodoroDetail(d);
+    case EVENT.INTERVENTION:
+      return [...interventionDetail(d), ...(ev.loop ? [loopCsv(ev)] : [])].join('; ');
     default:
       return '';
   }
@@ -370,7 +394,7 @@ function csvRow(r) {
     r.valence, r.arousal, r.confidence,
     CSV_WEATHER[r.weather] ?? r.weather,
     r.focusState ? (CSV_FOCUS[r.focusState] ?? r.focusState) : '',
-    r.focusScore, r.riskScore,
+    r.focusScore, r.riskScore, r.riskSim ?? null,
     CSV_MODE[r.mode] ?? r.mode,
     evs.map(nameOf).join(' | '),
     evs.map(eventDetail).join(' | '),
@@ -453,6 +477,9 @@ export function fillDemo() {
     return 0;
   };
   const gap = (s) => s >= 262 && s <= 276; // 카메라가 꺼진 구간 → null로 끊김
+  // 데모 위험 점수: 비(졸림) 구간에서 50을 넘었다가 개입 뒤 천천히 내려간다(그림 확인용 가짜 값)
+  const demoRisk = (s) => Math.round(Math.max(0, Math.min(100,
+    s < 100 ? 8 + s * 0.1 : s < 150 ? 18 + (s - 100) * 0.8 : s < 200 ? 58 - (s - 150) * 0.3 : 43 - (s - 200) * 0.25)));
 
   const nowTs = Date.now(); // 데모의 마지막 줄이 지금, 첫 줄이 5분 전이 되게
   const rows = [];
@@ -474,7 +501,7 @@ export function fillDemo() {
       weather: off ? 'fog' : weather,
       focusState: off ? 'unknown' : s >= 120 && s < 180 ? 'drowsy' : 'focused',
       focusScore: off ? null : Math.round((s >= 120 && s < 180 ? 60 : 90) + 5 * Math.sin(s / 6)),
-      riskScore: null,
+      riskScore: off ? null : demoRisk(s), riskSim: null,
       mode: s >= 210 && s < 233 ? 'dictionary' : 'weather',
       event: null, events: [], demo: true,
     });
@@ -491,6 +518,8 @@ export function fillDemo() {
     [150, EVENT.CHAT, { textEmotion: '평온', textV: 0.5, source: 'demo' }],
     [150, EVENT.INCONGRUENCE, { type: 'reverse', gap: 1.0, faceV: -0.5, textV: 0.5 }],
     [154, EVENT.REPLY, { persona: 'deep', mode: 'demo' }],
+    [138, EVENT.INTERVENTION, { action: 'show', stage: 1, kind: 'face', tone: 'wake', cause: 'drowsy', score: 48 }],
+    [150, EVENT.INTERVENTION, { action: 'show', stage: 2, kind: 'bubble', tone: 'wake', cause: 'drowsy', score: 58 }],
     [180, EVENT.WEATHER_CHANGE, { from: 'rain', to: 'storm' }],
     [196, EVENT.CONFUSION, { heldS: 3.0, count5m: 1, source: 'demo' }],
     [212, EVENT.TOOL, { name: '호흡 가이드', phase: 'start' }],
@@ -549,7 +578,7 @@ function buildSeries(rows, key) {
     const chunk = rows.slice(i, i + step);
     const t = chunk[0].t;
     if (prevT !== null && t - prevT > step * 2) out.push({ x: prevT + 1, y: null });
-    const vals = chunk.map((r) => r[key]).filter((x) => x !== null);
+    const vals = chunk.map((r) => r[key]).filter((x) => typeof x === 'number');
     out.push({ x: t, y: vals.length ? meanOf(vals) : null });
     prevT = chunk[chunk.length - 1].t;
   }
@@ -640,6 +669,7 @@ function eventLines(ev) {
   if (ev.type === EVENT.CHAT) lines.push(`글 감정: ${d.textEmotion ?? '—'} (V ${fmtSigned(d.textV)})`);
   if (ev.type === EVENT.CONFUSION) lines.push(`표정 신호일 뿐 이해도가 아니에요 · 최근 5분 ${d.count5m ?? '—'}회`);
   if (ev.type === EVENT.POMODORO) lines.push(...pomodoroDetail(d).split('; '));
+  if (ev.type === EVENT.INTERVENTION) lines.push(...interventionDetail(d));
   if (ev.type === EVENT.TOOL) {
     lines.push(`${d.name ?? '도구'} ${d.phase === 'start' ? '시작' : '종료'}${d.completed === false ? ' (중간에 그만둠)' : ''}`);
     if (d.words?.length) lines.push(`고른 감정: ${d.words.join(', ')}`);
@@ -668,6 +698,9 @@ function ensureCharts() {
         { label: '쾌(V)', data: [], borderColor: V_COLOR, backgroundColor: V_COLOR, borderWidth: 2, pointRadius: 0, pointHoverRadius: 3, tension: 0.35, spanGaps: false },
         { label: '각성(A)', data: [], borderColor: A_COLOR, backgroundColor: A_COLOR, borderWidth: 2, pointRadius: 0, pointHoverRadius: 3, tension: 0.35, spanGaps: false },
         { label: '이벤트', data: [], showLine: false, pointRadius: 10, pointHoverRadius: 11, pointBackgroundColor: 'rgba(0,0,0,0)', pointBorderColor: 'rgba(0,0,0,0)', pointHoverBackgroundColor: 'rgba(120,130,150,0.18)' },
+        // 9-3: 위험 점수(0~100, 오른쪽 축). 실제 신호와 시뮬레이션은 선을 나눈다
+        { label: '위험 점수(추정, 오른쪽 축)', data: [], yAxisID: 'y2', borderColor: RISK_COLOR, backgroundColor: RISK_COLOR, borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 3, tension: 0.25, spanGaps: false },
+        { label: '위험 점수 시뮬레이션', data: [], yAxisID: 'y2', borderColor: RISK_COLOR, backgroundColor: RISK_COLOR, borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 3, tension: 0, spanGaps: false },
       ],
     },
     options: {
@@ -687,9 +720,10 @@ function ensureCharts() {
             lineWidth: (c) => (c.tick.value === 0 ? 2 : 1),
           },
         },
+        y2: { position: 'right', min: 0, max: 100, display: 'auto', ticks: { stepSize: 25 }, grid: { display: false }, title: { display: true, text: '위험 점수' } },
       },
       plugins: {
-        legend: { labels: { filter: (item) => item.datasetIndex < 2, usePointStyle: true, pointStyle: 'line' } },
+        legend: { labels: { filter: (item) => item.datasetIndex !== 2 && !(item.datasetIndex === 4 && !lineChart?.$hasSim), usePointStyle: true, pointStyle: 'line' } },
         tooltip: {
           callbacks: {
             title: (items) => {
@@ -700,7 +734,8 @@ function ensureCharts() {
               const ts = isEvent ? it.raw.ev.ts : tsAtT(t);
               return `${ts ? fmtTimeOfDay(ts) : '—'} (경과 ${fmtClock(t)})`;
             },
-            label: (c) => (c.datasetIndex === 2 ? eventTooltip(c.raw) : `${c.dataset.label} ${fmtSigned(c.parsed.y)}`),
+            label: (c) => (c.datasetIndex === 2 ? eventTooltip(c.raw)
+              : c.datasetIndex >= 3 ? `${c.dataset.label} ${Math.round(c.parsed.y)}` : `${c.dataset.label} ${fmtSigned(c.parsed.y)}`),
           },
         },
       },
@@ -725,6 +760,12 @@ function ensureCharts() {
     },
   });
   return true;
+}
+
+function styleRiskAxis(chart, color) {
+  const y2 = chart.options.scales.y2;
+  y2.ticks.color = color;
+  y2.title.color = color;
 }
 
 function updateCharts(rows, viewEvents, summary) {
@@ -758,6 +799,14 @@ function updateCharts(rows, viewEvents, summary) {
   lineChart.data.datasets[0].data = buildSeries(rows, 'valence');
   lineChart.data.datasets[1].data = buildSeries(rows, 'arousal');
   lineChart.data.datasets[2].data = placed.map(({ ev, lane, group }) => ({ x: ev.t, y: ICON_TOP_V - lane * LANE_STEP_V, ev, group }));
+  const showRisk = $('journal-risk')?.checked ?? true; // "위험 점수 선 보기" 토글
+  const hasSim = rows.some((r) => typeof r.riskSim === 'number');
+  lineChart.$hasSim = hasSim;
+  lineChart.data.datasets[3].data = buildSeries(rows, 'riskScore');
+  lineChart.data.datasets[4].data = hasSim ? buildSeries(rows, 'riskSim') : [];
+  lineChart.data.datasets[3].hidden = !showRisk;
+  lineChart.data.datasets[4].hidden = !showRisk || !hasSim;
+  styleRiskAxis(lineChart, inkSoft);
   const o = lineChart.options;
   o.color = ink;
   o.scales.x.min = xMin;
@@ -792,6 +841,9 @@ function renderSummary(s) {
 
 function reactionName(ev) {
   if (ev.type === EVENT.REPLY) return `${EVENT_ICONS.chat} 구름이 대화`;
+  if (ev.type === EVENT.INTERVENTION) {
+    return `${INTERVENTION_ICON} 구름이 개입 · ${ev.data.stage}단계 ${STAGE_NAMES[ev.data.stage] ?? ''}${ev.data.sim ? ' (시뮬레이션)' : ''}`;
+  }
   return `${EVENT_ICONS.tool} ${ev.data.name ?? '이름 없음'}${ev.data.completed === false ? ' (중간에 그만둠)' : ''}`;
 }
 
@@ -815,6 +867,7 @@ function renderEffects() {
       const td = document.createElement('td');
       td.textContent = text;
       if (i === 1 && ev.type === EVENT.REPLY) td.title = `페르소나: ${PERSONAS[ev.data.persona]?.name ?? '알 수 없음'}`;
+      if (i === 1 && ev.type === EVENT.INTERVENTION) td.title = interventionDetail(ev.data).join(' · ');
       if (i === 5 && verdict) td.className = `effect-${verdict}`;
       tr.append(td);
     });
@@ -833,7 +886,7 @@ export function renderJournal() {
   const summary = summarize();
   renderSummary(summary);
   const cnt = (type) => viewEvents.filter((e) => e.type === type).length;
-  $('journal-legend').textContent = `${EVENT_ICONS.incongruence} ${cnt(EVENT.INCONGRUENCE)} · ${EVENT_ICONS.chat} ${cnt(EVENT.CHAT)} · ${EVENT_ICONS.tool} ${cnt(EVENT.TOOL)} · ${EVENT_ICONS.confusion} ${cnt(EVENT.CONFUSION)} · 🍅 ${viewEvents.filter((e) => e.type === EVENT.POMODORO && e.data.action === 'start').length} · 배경색 = 날씨`;
+  $('journal-legend').textContent = `${EVENT_ICONS.incongruence} ${cnt(EVENT.INCONGRUENCE)} · ${EVENT_ICONS.chat} ${cnt(EVENT.CHAT)} · ${EVENT_ICONS.tool} ${cnt(EVENT.TOOL)} · ${EVENT_ICONS.confusion} ${cnt(EVENT.CONFUSION)} · 🍅 ${viewEvents.filter((e) => e.type === EVENT.POMODORO && e.data.action === 'start').length} · ${INTERVENTION_ICON} ${viewEvents.filter((e) => e.type === EVENT.INTERVENTION && e.data.action === 'show').length} · 배경색 = 날씨`;
   updateCharts(rows, viewEvents, summary);
   renderEffects();
   document.querySelectorAll('#journal-range [data-range]').forEach((b) => {
@@ -866,6 +919,7 @@ export function initTimeline() {
     range = btn.dataset.range;
     renderJournal();
   });
+  $('journal-risk')?.addEventListener('change', renderJournal);
   $('journal-export')?.addEventListener('click', exportCsv);
   $('journal-clear')?.addEventListener('click', () => {
     if (!window.confirm('마음 일지 기록을 모두 지울까요? 지운 기록은 되돌릴 수 없어요.')) return;

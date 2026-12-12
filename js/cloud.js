@@ -16,12 +16,14 @@ export const EXPRESSIONS = ['calm', 'cheer', 'concern', 'wake', 'rest'];
 export const EXPRESSION_NAMES = { calm: '편안', cheer: '응원', concern: '다정한 걱정', wake: '깨우기', rest: '휴식' };
 
 // 입력: weather(sunny|breeze|rain|storm|fog), focusState(졸림은 "이어질 때"만 drowsy로 넘긴다),
-//       onBreak, isIncongruent, weatherMs(지금 날씨가 이어진 시간)
-// 우선순위: 휴식 > 졸림 > 불일치 > 날씨. 반환: { expression, reason(화면에 보여 줄 짧은 이유) }
-export function explainExpression({ weather = 'fog', focusState = 'unknown', onBreak = false, isIncongruent = false, weatherMs = 0 } = {}) {
+//       onBreak, isIncongruent, weatherMs(지금 날씨가 이어진 시간),
+//       riskFace(9-3 구름이 개입 표정 { expression: 'concern'|'wake', stage } — 개입이 없으면 null)
+// 우선순위: 휴식 > 졸림 > 구름이 개입 > 불일치 > 날씨. 반환: { expression, reason(화면에 보여 줄 짧은 이유) }
+export function explainExpression({ weather = 'fog', focusState = 'unknown', onBreak = false, isIncongruent = false, weatherMs = 0, riskFace = null } = {}) {
   const out = (expression, reason) => ({ expression, reason });
   if (onBreak) return out('rest', '휴식 중');
   if (focusState === 'drowsy') return out('wake', '졸림 5초 지속');
+  if (riskFace && EXPRESSIONS.includes(riskFace.expression)) return out(riskFace.expression, `구름이 개입 ${riskFace.stage ?? 1}단계`);
   if (isIncongruent) return out('calm', '말과 표정이 달라 보여 조용히 곁에');
   if (weather === 'rain') {
     return weatherMs < RAIN_CONCERN_MS ? out('concern', '비 날씨') : out('calm', '비 날씨가 1분 넘어 차분하게');

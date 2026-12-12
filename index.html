@@ -195,6 +195,11 @@
             <span class="cloud-small" id="cloud-small"></span>
             <span class="persona-badge" id="persona-badge" aria-live="polite">지금 모드: <b id="persona-name">질문으로 확인하는 탐색형</b></span>
           </div>
+          <div class="cloud-bubble cloud-bubble--small" data-bubble role="status" aria-live="polite" hidden>
+            <p class="cloud-bubble-text" data-bubble-text></p>
+            <button type="button" class="btn btn--primary btn--small" data-bubble-go hidden>📖 감정 사전 열기</button>
+            <button type="button" class="cloud-bubble-close" data-bubble-close aria-label="구름이 말풍선 닫기 (이번 세션에서 같은 단계 15분 쉬기)" title="닫으면 이번 세션에서 같은 단계는 15분 쉬어요">×</button>
+          </div>
           <div class="chat-log" id="chat-log" aria-live="polite">
             <p class="chat-msg chat-msg--bot">안녕하세요! 오늘 하루는 어땠어요?</p>
           </div>
@@ -205,6 +210,14 @@
           </form>
           <p class="privacy-note">🔒 표정은 내 컴퓨터에서만 처리되고, AI에는 계산된 숫자(감정·쾌/각성)와 입력한 글만 전송돼요.</p>
           <p class="budget-note" id="budget-chat" aria-live="polite"></p>
+          <div class="iv-box">
+            <p class="risk-line" data-risk-line></p>
+            <label class="check"><input type="checkbox" data-iv-off> 구름이 개입 끄기 <small>(표정·말풍선을 멈춰요. 점수는 계산만 해요)</small></label>
+            <div class="iv-notice" data-iv-notice hidden>
+              <p>구름이는 내 컴퓨터 안의 숫자로만 상태를 추정해요. 진단이 아니고, 기록은 저장되지 않아요. 언제든 끌 수 있어요.</p>
+              <button type="button" class="btn btn--ghost btn--small" data-iv-notice-ok>알겠어요</button>
+            </div>
+          </div>
           <details class="signals" id="signals">
             <summary>이번 답변에 쓰인 감정 신호</summary>
             <p class="signals-empty" id="signals-empty">아직 보낸 메시지가 없어요.</p>
@@ -268,6 +281,24 @@
           <button type="button" class="btn btn--ghost btn--small" data-focus-sim="">시뮬레이션 끄기</button>
         </div>
         <p class="sim-help" id="focus-sim-status" role="status">시뮬레이션 꺼짐 — 카메라 판정을 보여 줘요.</p>
+      </details>
+
+      <details class="dev-panel" id="risk-dev">
+        <summary>개발용: 위험 점수 · 구름이 개입 시뮬레이션</summary>
+        <p class="sim-help">카메라 없이 개입을 확인하는 시연용이에요. 누른 점수는 실제 점수와 섞지 않고, 마음 일지의 "위험점수(시뮬레이션)" 열·점선과 이벤트 상세 "시뮬레이션"으로 따로 남아요. 30 이상 표정 → 50 이상 응원 말풍선 → 70 이상 감정 사전 제안. 같은 단계는 5분 쿨다운이라 다시 보려면 "초기화"를 눌러 주세요.</p>
+        <div class="dev-buttons" id="risk-sim">
+          <button type="button" class="btn btn--ghost btn--small" data-risk-sim="35">35점 (1단계 표정)</button>
+          <button type="button" class="btn btn--ghost btn--small" data-risk-sim="55">55점 (2단계 응원)</button>
+          <button type="button" class="btn btn--ghost btn--small" data-risk-sim="75">75점 (3단계 감정 사전)</button>
+          <button type="button" class="btn btn--ghost btn--small" data-risk-sim="">시뮬레이션 끄기</button>
+        </div>
+        <div class="dev-buttons" id="risk-cause" role="group" aria-label="시뮬레이션 주원인">
+          <button type="button" class="btn btn--ghost btn--small" data-risk-cause="drowsy" aria-pressed="true">😪 졸림 주원인 (깨우는 톤)</button>
+          <button type="button" class="btn btn--ghost btn--small" data-risk-cause="confusion" aria-pressed="false">🤔 혼란 주원인 (안내 톤)</button>
+          <button type="button" class="btn btn--ghost btn--small" id="risk-reset">쿨다운·횟수 초기화</button>
+        </div>
+        <p class="sim-help" id="risk-sim-status" role="status">시뮬레이션 꺼짐 — 실제 신호 점수로 판단해요.</p>
+        <dl class="raw-list focus-raw" id="risk-raw"></dl>
       </details>
 
       <details class="dev-panel">
@@ -373,6 +404,11 @@
         </article>
 
         <article class="room-card room-cloud" aria-label="구름이와 집중 상태">
+          <div class="cloud-bubble" data-bubble role="status" aria-live="polite" hidden>
+            <p class="cloud-bubble-text" data-bubble-text></p>
+            <button type="button" class="btn btn--primary btn--small" data-bubble-go hidden>📖 감정 사전 열기</button>
+            <button type="button" class="cloud-bubble-close" data-bubble-close aria-label="구름이 말풍선 닫기 (이번 세션에서 같은 단계 15분 쉬기)" title="닫으면 이번 세션에서 같은 단계는 15분 쉬어요">×</button>
+          </div>
           <div class="cloud-big" id="cloud-big"></div>
           <p class="room-sub cloud-why" id="cloud-why"></p>
           <div class="cloud-preview-box">
@@ -386,6 +422,14 @@
             <span class="focus-score" id="fm-score">—</span>
             <span class="focus-confusion" id="fm-confusion" title="눈썹 찌푸림과 눈 가늘게 뜸이 3초 넘게 이어졌어요. 이해도가 아니라 표정 신호일 뿐이에요." hidden></span>
             <small class="focus-note" id="fm-note"></small>
+          </div>
+          <div class="iv-box">
+            <p class="risk-line" data-risk-line></p>
+            <label class="check"><input type="checkbox" data-iv-off> 구름이 개입 끄기 <small>(표정·말풍선을 멈춰요. 점수는 계산만 해요)</small></label>
+            <div class="iv-notice" data-iv-notice hidden>
+              <p>구름이는 내 컴퓨터 안의 숫자로만 상태를 추정해요. 진단이 아니고, 기록은 저장되지 않아요. 언제든 끌 수 있어요.</p>
+              <button type="button" class="btn btn--ghost btn--small" data-iv-notice-ok>알겠어요</button>
+            </div>
           </div>
         </article>
 
@@ -581,11 +625,12 @@
       <article class="card journal-line-card" aria-labelledby="journal-line-title">
         <div class="card-head">
           <h2 class="card-title" id="journal-line-title">마음의 흐름 (쾌·각성)</h2>
-          <span class="journal-legend" id="journal-legend" title="🎭 불일치 감지 · 💬 대화 · 🔧 도구 시작·종료 · 🤔 혼란 신호(이해도 아님) · 🍅 뽀모도로(시작 횟수, 🏁 종료 ☕ 휴식) (보고 있는 범위의 개수)">🎭 0 · 💬 0 · 🔧 0 · 🤔 0 · 배경색 = 날씨</span>
+          <span class="journal-legend" id="journal-legend" title="🎭 불일치 감지 · 💬 대화 · 🔧 도구 시작·종료 · 🤔 혼란 신호(이해도 아님) · 🍅 뽀모도로(시작 횟수, 🏁 종료 ☕ 휴식) · ☁️ 구름이 개입 (보고 있는 범위의 개수)">🎭 0 · 💬 0 · 🔧 0 · 🤔 0 · 배경색 = 날씨</span>
+          <label class="check journal-risk-toggle"><input type="checkbox" id="journal-risk" checked> 위험 점수 선 보기 <small>(추정, 진단 아님)</small></label>
         </div>
         <p class="journal-chart-error" id="journal-chart-error" role="status" hidden></p>
         <div class="journal-line-wrap">
-          <canvas id="journal-line" role="img" aria-label="시간에 따른 쾌(V)와 각성(A) 그래프. 배경색은 그때의 날씨, 아이콘은 대화·불일치·도구 시점"></canvas>
+          <canvas id="journal-line" role="img" aria-label="시간에 따른 쾌(V)와 각성(A) 그래프와 위험 점수(오른쪽 축). 배경색은 그때의 날씨, 아이콘은 대화·불일치·도구·구름이 개입 시점"></canvas>
         </div>
       </article>
 
@@ -601,7 +646,7 @@
 
         <article class="card" aria-labelledby="effect-title">
           <h2 class="card-title" id="effect-title">구름이 반응 효과</h2>
-          <p class="sum-note">구름이가 답하거나 도구가 끝난 시점의 직전 10초와 직후 10초 쾌(V) 평균을 비교해요.</p>
+          <p class="sum-note">구름이가 답하거나, 도구가 끝나거나, 구름이가 개입(표정·응원·감정 사전 제안)한 시점의 직전 10초와 직후 10초 쾌(V) 평균을 비교해요.</p>
           <div class="effect-scroll">
             <table class="effect-table">
               <thead><tr><th scope="col">시간</th><th scope="col">반응</th><th scope="col">직전 V</th><th scope="col">직후 V</th><th scope="col">Δ</th><th scope="col">해석</th></tr></thead>
@@ -632,6 +677,7 @@
         <li><strong>얼굴 영상은 이 브라우저 안에서만 처리</strong>되고, 저장하거나 어디로도 보내지 않아요.</li>
         <li>서버(Gemini)로는 <strong>감정 숫자와 내가 쓴 글만</strong> 가요.</li>
         <li>카메라는 <strong>언제든 위쪽 버튼으로 끌 수 있어요.</strong></li>
+        <li>위험 점수와 구름이 개입(표정·말풍선)은 <strong>내 컴퓨터 안에서 숫자로만 계산</strong>하고 어디로도 보내지 않아요. 진단이 아니고, 언제든 끌 수 있어요.</li>
       </ul>
       <p class="consent-note">동의해도 카메라는 바로 켜지지 않아요. "카메라 켜기" 버튼을 눌렀을 때만 켜져요.<br>카메라 없이 시작해도 대화는 할 수 있어요.</p>
       <p class="consent-status" id="consent-status" role="status" hidden></p>

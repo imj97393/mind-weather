@@ -9,6 +9,7 @@ import {
   Pomodoro, SessionStats, normalizeSettings, formatClock, formatDuration, summaryLine,
   CYCLES_PER_LONG, LONG_BREAK_MIN,
 } from './pomodoro.js';
+import { startInterventionSession } from './intervention.js';
 import { playNoise, setVolume, holdNoise, playChime, unlockAudio, isSupported, DEFAULT_VOLUME, NOISE_TYPES } from './sound.js';
 
 /* ==================== 설정 상수 ==================== */
@@ -52,6 +53,7 @@ function handle(events) {
     if (e.type === 'focusStart') {
       stats = new SessionStats();
       lastSampleAt = Date.now();
+      startInterventionSession(`pomo-${e.round}-${e.at}`); // 구름이 말풍선 횟수(세션당 4회)·닫기 쉬기를 새로 (9-3)
       recordEvent(EVENT.POMODORO, { action: 'start', round: e.round, minutes: e.minutes });
     } else if (e.type === 'focusEnd') {
       const result = (stats ?? new SessionStats()).result(e.elapsedMs);
@@ -108,6 +110,7 @@ function tick() {
 function render() {
   const now = Date.now();
   const { phase, status } = timer;
+  state.app.onBreak = phase !== 'focus' && status !== 'idle'; // 휴식 중에는 구름이가 개입하지 않는다 (intervention.js)
   const clock = formatClock(timer.remainingMs(now));
   put('clock', clock, (t) => { $('pomo-time').textContent = t; });
   put('ring', Math.round(timer.progress(now) * 1000), (p) => {
@@ -164,9 +167,11 @@ function renderCloud(now) {
   // 졸림은 "이어질 때"만 깨우기 (깨우는 친구형 페르소나와 같은 기준)
   const focusState = f.state === 'drowsy' && !isDrowsySustained(f) ? 'focused' : f.state;
   const onBreak = timer.phase !== 'focus' && timer.status !== 'idle';
+  const rf = state.risk.face; // 9-3 구름이 개입 표정(1단계 다정한 표정, 졸림이 주원인이면 기지개)
   const real = explainExpression({
     weather: em.weather, focusState, onBreak, isIncongruent: em.isIncongruent,
     weatherMs: em.weatherSince ? now - em.weatherSince : 0,
+    riskFace: rf && Date.now() < rf.until && !state.app.interventionOff ? rf : null,
   });
   if (preview && now >= preview.until) preview = null;
   const big = preview ? { expression: preview.expression, reason: '미리보기 3초' } : real;

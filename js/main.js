@@ -1,6 +1,6 @@
 // 앱 시작점: 각 모듈을 초기화한다.
 import { initVision } from './vision.js';
-import { initUI } from './ui.js';
+import { initUI, openAffectLabel } from './ui.js';
 import { startAffectLoop } from './emotion.js';
 import { startTrendTracker } from './persona.js';
 import { initTimeline } from './timeline.js';
@@ -8,6 +8,8 @@ import { initDictionary } from './dictionary.js';
 import { startFocusLoop, setConfusionHandler } from './focus.js';
 import { recordEvent, EVENT } from './timeline.js';
 import { initFocusView } from './focusview.js';
+import { initIntervention } from './intervention.js';
+import { initRiskView } from './riskview.js';
 
 initVision();
 startAffectLoop(); // V-A·날씨 계산 (100ms마다)
@@ -18,3 +20,5 @@ initDictionary(); // 감정 사전: 단어 둘러보기 + 마음 이름 붙이�
 setConfusionHandler((d) => recordEvent(EVENT.CONFUSION, d)); // 혼란 신호 → 마음 일지 이벤트(🤔)
 startFocusLoop(); // 집중 상태 판정 (200ms마다 state.focus 갱신, 9-1단계)
 initFocusView(); // 집중 모드 화면: 포모도로·구름이·배경 소리 (9-2단계)
+initIntervention(); // 위험 점수(최근 5분, 1초마다)와 구름이 단계별 개입 (9-3단계, 내 컴퓨터 안에서만 계산)
+initRiskView({ openDictionary: openAffectLabel }); // 말풍선·개입 끄기 토글·처음 안내·개발용 시뮬레이션

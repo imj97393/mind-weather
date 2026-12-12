@@ -17,6 +17,7 @@ export const state = {
     weatherSince: 0,           // 지금 날씨가 시작된 시각(Date.now() ms). persona.js가 1초마다 갱신 ("같은 날씨가 길게" 판단)
     focusState: 'unknown',     // focused | drowsy | away | restless | unknown — state.focus.state의 복사본(focus.js)
     focusScore: null,          // 0~100 집중 점수(추정) — state.focus.score의 복사본, 판정 안 하면 null
+    riskScore: null,           // 0~100 포기 위험 점수(추정) — state.risk.score의 복사본(실제 신호만), 판단 보류·카메라 꺼짐이면 null
     // 텍스트 감정 (state.text의 핵심 값을 같은 이름으로 복사해 둔다. 프롬프트·로그가 state.emotion 하나만 읽게)
     textEmotion: null,         // 기쁨 | 슬픔 | 화남 | 놀람 | 두려움 | 평온 | 중립
     textValence: null,         // -1~1
@@ -48,6 +49,19 @@ export const state = {
     source: null,              // 'camera' | 'sim' | null
   },
 
+  // 포기 위험 점수와 구름이 개입 (risk.js·intervention.js, 9-3단계). 내 컴퓨터 안에서 숫자로만 계산, 외부로 보내지 않음
+  risk: {
+    status: 'off',             // ok | hold(판단 보류: 최근 5분 얼굴 정보 60% 미만) | off(카메라 꺼짐) — 실제 신호 기준
+    score: null,               // 0~100 실제 신호 점수(추정, 진단 아님). status가 ok일 때만 숫자 (state.emotion.riskScore와 같음)
+    parts: null,               // 항목별 { raw, norm, points }
+    cause: null,               // 가장 크게 기여한 항목: vDrop | drowsy | away | confusion | incongruence
+    reason: '',                // 화면에 보여 줄 짧은 설명
+    sim: null,                 // 개발용 시뮬레이션 { score, cause } — 실제 점수와 섞지 않는다(로그는 따로 기록)
+    face: null,                // 개입으로 바꾼 구름이 표정 { expression, stage, until(Date.now ms) }
+    bubble: null,              // 지금 보여 주는 말풍선 { stage, kind, message, until, eventId, sim }
+    lastBlock: null,           // 개입하지 않은 이유(개발용)
+  },
+
   // 마지막 메시지의 텍스트 감정 (textemotion.js)
   text: {
     emotion: null,             // 기쁨 | 슬픔 | 화남 | 놀람 | 두려움 | 평온 | 중립
@@ -77,6 +91,8 @@ export const state = {
     manualWeather: 'fog',      // 개발용 수동 날씨
     forceOffline: false,       // 개발용: true면 Gemini를 부르지 않고 사전·오프라인 답변만 쓴다
     qualityFirst: false,       // 개발용 "응답 품질 우선(시연용)": true면 3.8 → 3.6 → Flash-Lite → Gemma 순서 (localStorage mw_quality_first, 기본 꺼짐)
+    onBreak: false,            // 뽀모도로 휴식 중(focusview.js가 씀) — 이때는 구름이가 개입하지 않는다
+    interventionOff: false,    // "구름이 개입 끄기" (localStorage mw_intervention_off). 꺼도 점수는 계산한다
     saveCalls: false,          // 개발용 "AI 호출 절약 모드": true면 구름이 채팅·감정 사전 정리가 Gemini 대신 오프라인 답변·템플릿 (한도 보존용, 기본 꺼짐)
   },
 };

@@ -22,6 +22,8 @@ export const LONG_WEATHER_MS = 5 * 60 * 1000;   // 안개가 아닌 같은 날�
 const VAGUE_RE = /그냥\s*(힘들|그래|싫|별로|우울|짜증)|모르겠|잘\s*모르|뭔지\s*모르|어떤\s*기분인지|말로\s*(못|잘\s*못|표현)|설명(을|하기)?\s*(못|어렵|힘들)|복잡해|뒤죽박죽|머리가\s*복잡|애매해|이상한\s*기분|기분이\s*이상/;
 let lastLabelSuggestAt = -Infinity;
 export function markLabelSuggested(now = Date.now()) { lastLabelSuggestAt = now; }
+// 9-3: 구름이 개입 3단계(감정 사전 제안)도 같은 3분 쿨다운을 쓴다(대화 제안과 연달아 나오지 않게)
+export function labelCooldownOk(now = Date.now()) { return now - lastLabelSuggestAt >= LABEL_COOLDOWN_MS; }
 export function isVagueFeeling(text = '') { return VAGUE_RE.test(text); }
 // 반환: 'vague' | 'longWeather' | null (null이면 제안하지 않음)
 export function labelSuggestReason(lastText, crisis, em = state.emotion, now = Date.now()) {
