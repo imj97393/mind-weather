@@ -99,3 +99,47 @@ connect-src 'self' https://generativelanguage.googleapis.com
 - 음악 링크는 누를 때만 외부 사이트(YouTube 검색 결과)로 이동한다는 안내를 카드와 개인정보 안내(동의 창)에 적었다. 특정 곡·가수 이름은 넣지 않았다.
 - 마음 일지에는 도구 이름·시작/종료·중간에 그만둠 여부·짧은 상세(호흡 방식과 횟수, Gemini/준비된 문구 횟수, 연 음악 분위기 이름, 마음 색·간식 이름)만 남는다.
 
+
+## 9. 11단계 최종 감사 (2026-12-12)
+
+### 9-1 외부 요청과 CSP 대조
+검색 대상: `index.html`, `js/`, `css/`에서 fetch·XHR·sendBeacon·WebSocket·EventSource·동적 import·`.src=`·`window.open`·`https://`·`url()`·`@import`.
+CSP는 `connect-src`만 지정한다. 따라서 스크립트·스타일·글꼴·이미지·링크는 CSP로 막히지 않는다.
+
+| 대상 | 방식 (위치) | 허용 목록 | CSP 적용 | 배포에서 막히나 | 확인 |
+|---|---|---|---|---|---|
+| 자기 도메인 (css, js, 파비콘 data:) | link·script·import (`index.html`) | 자기 도메인 | 'self' | 아니오 | Pages에서 200 |
+| `generativelanguage.googleapis.com` | fetch 3곳 (`js/chat.js`) | Gemini | connect-src 허용 | 아니오 | 코드 확인 (실제 호출은 11단계에서 안 함) |
+| `cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/` | 동적 import, wasm (`js/vision.js`) | MediaPipe CDN | connect-src 경로 일치 | 아니오 | bundle·wasm 로더·wasm 200 |
+| `storage.googleapis.com/…/face_landmarker.task` | MediaPipe fetch (`js/vision.js`) | MediaPipe 모델 | connect-src 파일 일치 | 아니오 | 200 |
+| `cdn.jsdelivr.net/npm/chart.js@4.6.3/…` | script + SRI (`index.html`) | Chart.js CDN | 해당 없음(script) | 아니오 | 200, SRI 해시 일치 |
+| `fonts.googleapis.com`, `fonts.gstatic.com` | preconnect·stylesheet (`index.html`) | Google Fonts | 해당 없음(style·font) | 아니오 | CSS 200 |
+| `www.youtube.com/results` | 누를 때만 여는 링크 (`js/toolpicks.js`) | 클릭 시 YouTube | 해당 없음(링크) | 아니오 | 코드 확인 |
+| `odml.pa.googleapis.com/v1/log` | MediaPipe 내부 로거 | **허용 목록 밖** | **차단** | 의도한 차단 | 1~4절 |
+
+`http://www.w3.org/2000/svg`는 SVG 이름공간 문자열이라 요청이 아니다. XHR·sendBeacon·WebSocket·EventSource는 앱 코드에 없다. 허용 목록 밖의 앱 요청은 찾지 못했다.
+
+### 9-2 키·개인정보 노출
+- 추적 파일 전체와 `git log --all -p`에서 AIza·sk-·GitHub 토큰·ya29·AKIA·개인 키·Slack·AQ. 패턴: **0건.**
+- 파일 내용(현재·히스토리의 추가/삭제 줄)의 이메일 주소: 0건.
+- **커밋 작성자 정보에는 개인 Gmail 주소가 들어 있다**(Git 설정값). 공개 저장소면 누구나 볼 수 있다. 히스토리는 고치지 않았다.
+- `console.*`는 오류 객체와 고정 문구만 찍는다. 키는 요청 헤더로만 나가고 URL에 붙지 않는다. 서버 오류 문구는 `sanitize()`로 키를 가린다. CSV에는 키·글이 없다.
+
+### 9-3 공개 금지 파일
+`course_materials/`, `notes/course_summary.md`, `docs/`, `notes/image/`는 `.gitignore`에 있고, 현재 추적되지 않으며 **히스토리에도 추적된 적이 없다.**
+
+### 9-4 면책·동의·철회
+- 면책 문구: 상단 고정 표시줄(첫 화면), 하단(`footer`), 동의 창. 하단과 동의 창 문구는 11단계에서 추가했다.
+- 동의 철회(`withdrawConsent`): 확인 창 → `stopCamera()`(트랙 stop, 집중 판정 기록 삭제) → `mw_consent` 삭제 → `resetJournal()`(로그·이벤트·대기 이벤트·집중 요약 삭제). 코드로 확인했고 화면에서 눌러 보지는 않았다.
+- **고친 것:** 동의 다시 보기에서 "카메라 없이 시작"을 누르면 상태는 "동의 안 함"인데 카메라는 계속 켜져 있었다. 이제 끈다.
+- **남는 것:** 철회해도 구름이 대화 창의 글과 대화 기록(메모리), API 키는 지우지 않는다(철회 대상은 카메라 동의와 마음 일지). 새로고침하면 대화는 사라지고, 키는 "삭제" 버튼으로 지운다.
+
+### 9-5 위기 표현 (`tests/crisis.test.mjs`, 가짜 저장소·DOM·fetch)
+- 채팅(키 없음·있음), 감정 사전 "구름이에게 정리 받기", "AI 없이 정리하기": 109·1577-0199 안내, 요청 0건. 통과.
+- **고친 것:** 채팅은 키가 있으면 위기 표현도 Gemini로 보낸 뒤 안내를 덧붙였다(설계 "AI로 보내지 않는다"와 달랐다). 이제 보내지 않고, 그 글은 다음 요청의 대화 문맥에도 넣지 않는다.
+- 위험 점수 100이어도 109를 띄우지 않고, `risk.js`·`intervention.js`·`riskview.js`는 `crisis.js`를 쓰지 않는다. 통과.
+
+### 9-6 배포 점검
+- `index.html`은 저장소 루트, `.nojekyll` 있음. css·js·import 경로는 모두 상대 경로이고 파일 이름 대소문자가 일치한다.
+- 127.0.0.1·localhost에서만 동작하는 코드는 없다(`js/vision.js`의 localhost는 안내 문구). 카메라는 `isSecureContext` 검사를 하며 Pages는 HTTPS다.
+- 확인 못 한 것: 실제 Pages 화면, 실제 카메라·MediaPipe 동작, 실제 Gemini 응답.

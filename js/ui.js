@@ -244,7 +244,34 @@ function initKeyBox() {
   });
 
   remember.checked = isKeyRemembered();
+  initKeyGuide();
   renderKeyStatus();
+}
+
+/* ---------- 키 없이 처음 여는 사람을 위한 안내 (마음 날씨 탭 상단 카드 + 방법 모달) ----------
+   카드는 키가 없고 닫은 적이 없을 때만 보인다. 그 밖에는 작은 링크로 다시 연다. */
+const KEY_GUIDE_CLOSED = 'mw_key_guide_closed';
+let keyGuideReopened = false;
+
+function initKeyGuide() {
+  $('key-guide-close').addEventListener('click', () => {
+    localStorage.setItem(KEY_GUIDE_CLOSED, '1');
+    keyGuideReopened = false;
+    renderKeyGuide();
+    $('key-guide-reopen').focus();
+  });
+  $('key-guide-reopen').addEventListener('click', () => {
+    keyGuideReopened = true;
+    renderKeyGuide();
+    $('key-guide-how').focus();
+  });
+  $('key-guide-how').addEventListener('click', () => $('key-guide-dialog').showModal());
+}
+
+function renderKeyGuide() {
+  const show = keyGuideReopened || (!loadApiKey() && localStorage.getItem(KEY_GUIDE_CLOSED) !== '1');
+  $('key-guide').hidden = !show;
+  $('key-guide-reopen').hidden = show;
 }
 
 function renderKeyStatus() {
@@ -256,6 +283,7 @@ function renderKeyStatus() {
     input.placeholder = '키를 붙여 넣으세요';
     showKeyStatus('저장된 키 없음');
   }
+  renderKeyGuide();
 }
 
 function showKeyStatus(text) {
@@ -271,6 +299,7 @@ function initCamera() {
   });
 
   $('consent-skip').addEventListener('click', () => {
+    stopCamera(); // 동의 다시 보기에서 고른 경우: 켜져 있던 카메라도 끈다
     setConsent('declined');
     closeConsent();
   });

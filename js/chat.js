@@ -160,12 +160,32 @@ const OFFLINE_WAKE = [
   '앉은 자세를 살짝 바꿔 보면 어떨까요?',
   '1분만 눈 감고 쉬었다 해도 괜찮아요. 잠깐 쉬어 볼래요?',
 ];
-const AMBIGUOUS_REPLY = '놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?';
+export const AMBIGUOUS_REPLIES = [
+  '놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?',
+  '깜짝 놀란 일이 있었나 봐요. 반가운 쪽이에요, 걱정되는 쪽이에요?',
+  '눈이 동그래질 만한 일이 있었나 봐요. 어떤 놀람이었는지 들려줄래요?',
+];
 // 놀람이 모호했는데 말에서 방향이 보일 때 (되묻지 않고 말을 따른다)
-const AMBIGUOUS_RESOLVED = {
-  positive: '좋은 쪽으로 놀라셨나 봐요. 어떤 일이었는지 더 들려줄래요?',
-  negative: '많이 당황스러우셨겠어요. 무슨 일이 있었는지 천천히 말해 줄래요?',
+export const AMBIGUOUS_RESOLVED = {
+  positive: [
+    '좋은 쪽으로 놀라셨나 봐요. 어떤 일이었는지 더 들려줄래요?',
+    '반가운 깜짝 소식이었나 봐요. 그때 기분이 어땠어요?',
+    '기분 좋게 놀라셨군요. 제일 놀랐던 순간은 언제였어요?',
+  ],
+  negative: [
+    '많이 당황스러우셨겠어요. 무슨 일이 있었는지 천천히 말해 줄래요?',
+    '갑작스러워서 놀라셨겠어요. 지금 제일 신경 쓰이는 건 뭐예요?',
+    '예상 밖의 일이었나 봐요. 지금 마음은 좀 어때요?',
+  ],
 };
+// 좋은 소식 뒤에 붙이는 말: "편하게 이야기해 주세요"류는 힘든 이야기용이라 좋은 소식에는 쓰지 않는다
+const OFFLINE_TONE_HAPPY = ['이런 이야기는 언제든 반가워요.', '', '함께 기뻐할 수 있어서 저도 좋아요.'];
+// 무거운 표정 + 좋은 말인데 "괜찮다"고 하지는 않은 경우(좋은 소식 등): "괜찮다고 하셨지만"을 쓰지 않는다
+export const OFFLINE_REVERSE_GOOD = [
+  '좋은 이야기를 들려주셨는데 표정은 조금 지쳐 보이기도 해요. 둘 다 진짜일 수 있어요. 지금은 어떤 마음이 더 큰지 궁금해요.',
+  '반가운 이야기예요. 한편으로는 표정에 피곤한 기색이 살짝 비치는 것 같기도 해요. 지금 마음을 한 단어로 하면 뭐예요?',
+  '좋은 마음이 느껴져요. 그래도 표정은 조금 무거워 보여서, 그동안 애쓴 것도 있을 것 같아요. 요즘 몸과 마음은 어때요?',
+];
 
 // 깊은 공감형 (표정-텍스트 불일치): 다름을 지적하지 않고 먼저 안아 준 뒤, 어떤 마음이 더 큰지 묻는다.
 // 유형별로 실제 표정에 맞는 표현만 쓴다(사용자 설계). "웃고 있어도"·"밝아 보여도"는 masking에서만 쓴다.
@@ -207,19 +227,23 @@ export function offlineReply(signals) { // export: 답변 규칙 테스트(tests
   const cat = signals.textCategoryKey;
   if (signals.incongruent) { // 불일치면 날씨 페르소나보다 깊은 공감형이 먼저, 문장은 유형별
     const type = OFFLINE_INCONGRUENT[signals.incongruenceTypeKey] ? signals.incongruenceTypeKey : 'weak';
+    if (type === 'reverse' && !signals.saidOkay) return pick('inc-reverse-good', OFFLINE_REVERSE_GOOD);
     return pick(`inc-${type}`, OFFLINE_INCONGRUENT[type]);
   }
-  if (signals.ambiguousValence && signals.surpriseDirection) return AMBIGUOUS_RESOLVED[signals.surpriseDirection];
-  if (signals.ambiguousValence && (cat === 'other' || cat === 'greeting')) return AMBIGUOUS_REPLY; // 글에 단서가 없을 때만 표정으로 되묻기
+  if (signals.ambiguousValence && signals.surpriseDirection) return pick(`amb-${signals.surpriseDirection}`, AMBIGUOUS_RESOLVED[signals.surpriseDirection]);
+  if (signals.ambiguousValence && (cat === 'other' || cat === 'greeting')) return pick('amb', AMBIGUOUS_REPLIES); // 글에 단서가 없을 때만 표정으로 되묻기
   const parts = [pick(`e-${cat}`, OFFLINE_EMPATHY[cat])];
   if (signals.personaKey === 'wake') { // 졸림: 공부 제안 대신 몸을 깨우는 것 하나만
     parts.push(pick('wake', OFFLINE_WAKE));
     return parts.join(' ');
   }
-  if (signals.suggestionAllowed) {
+  // 좋은 소식에는 도움을 청했을 때만 공부 제안을 한다("시험 합격했어" → "시작이 막막하면…" 방지)
+  if (signals.suggestionAllowed && (cat !== 'happy' || signals.helpAsked)) {
     parts.push(pick('suggest', OFFLINE_SUGGESTIONS), pick('suggest-q', OFFLINE_SUGGEST_QUESTIONS));
   } else {
-    const tone = pick(`t-${signals.personaKey}`, OFFLINE_TONE[signals.personaKey] ?? OFFLINE_TONE.explorer);
+    let tone = '';
+    if (cat === 'happy') tone = pick('t-happy', OFFLINE_TONE_HAPPY);
+    else if (cat !== 'other') tone = pick(`t-${signals.personaKey}`, OFFLINE_TONE[signals.personaKey] ?? OFFLINE_TONE.explorer);
     if (tone) parts.push(tone);
     parts.push(pick(`q-${cat}`, OFFLINE_QUESTIONS[cat]));
   }
@@ -794,19 +818,23 @@ function recentContents() {
 /* ---------- 바깥에서 부르는 함수 ----------
    반환: { reply, mode: 'online'|'offline', notice, suggestTool, crisis } */
 export async function sendChat(userText) {
-  const crisis = hasCrisisSignal(userText);
+  // 명확한 위기 표현: AI로 보내지 않고 바로 안내한다. 이 글은 대화 기록에도 넣지 않아 다음 요청에 섞이지 않는다
+  if (hasCrisisSignal(userText)) {
+    lastRequest = { at: new Date(), signals: collectSignals(undefined, analyzeConversation([userText], true)), systemPrompt: '', mode: 'offline', model: '-', note: '위기 표현 → 전송하지 않고 전문 기관 안내' };
+    return { reply: CRISIS_MESSAGE, mode: 'offline', crisis: false, suggestTool: null, notice: null };
+  }
   history.push({ role: 'user', text: userText });
   const userTexts = history.filter((m) => m.role === 'user').map((m) => m.text);
-  const signals = collectSignals(undefined, analyzeConversation(userTexts, crisis));
+  const signals = collectSignals(undefined, analyzeConversation(userTexts));
   const systemPrompt = buildSystemPrompt(signals);
 
   const apiKey = loadApiKey();
   const base = { at: new Date(), signals, systemPrompt };
   const offline = (note, kind, noticeText) => {
     lastRequest = { ...base, mode: 'offline', model: '-', note };
-    const reply = crisis ? CRISIS_MESSAGE : offlineReply(signals);
+    const reply = offlineReply(signals);
     history.push({ role: 'model', text: reply });
-    const suggestTool = !crisis && signals.labelReason ? 'affectLabel' : null; // 오프라인 답에도 같은 버튼 (3분 쿨다운)
+    const suggestTool = signals.labelReason ? 'affectLabel' : null; // 오프라인 답에도 같은 버튼 (3분 쿨다운)
     if (suggestTool) markLabelSuggested();
     return { reply, mode: 'offline', crisis: false, suggestTool, notice: makeNotice(kind, noticeText) };
   };
@@ -845,9 +873,8 @@ export async function sendChat(userText) {
     const suggestTool = allowedTool(parsed.suggestTool, signals);
     if (suggestTool === 'affectLabel') markLabelSuggested();
     history.push({ role: 'model', text: reply });
-    const needsSafety = crisis && !/109|1577-0199/.test(reply); // 모델이 위기 안내를 빠뜨리면 따로 덧붙인다
     return {
-      reply, mode: 'online', crisis: needsSafety, notice: null,
+      reply, mode: 'online', crisis: false, notice: null,
       suggestTool,
       textEmotion: parsed.textEmotion, // ui.js가 textemotion.applyReplyTextEmotion()으로 기록·화면을 덮어쓴다
       elapsedMs,

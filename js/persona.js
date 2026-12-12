@@ -109,7 +109,7 @@ export const TEXT_CATEGORIES = [
   { key: 'angry', name: '화남', negative: true, re: /화나|화가|화났|짜증|열받|빡치|억울|싫어/ },
   { key: 'anxious', name: '불안', negative: true, re: /불안|걱정|떨려|떨리|긴장|무서|두려|초조|막막/ },
   { key: 'failed', name: '아쉬움', negative: true, re: /망쳤|망했|망침|못\s*봤|못봤|실수|떨어졌|틀렸|못\s*했/ },
-  { key: 'happy', name: '기쁨', negative: false, re: /기뻐|기쁘|기뻤|좋아|좋았|좋다|행복|신나|잘\s*봤|잘봤|합격|뿌듯|설레/ },
+  { key: 'happy', name: '기쁨', negative: false, re: /기뻐|기쁘|기뻤|좋아|좋았|좋다|좋네|좋은데|좋더라|좋은\s*(소식|일)(?!.{0,8}(없|아니))|기쁜|기쁨|행복|신나|신난|신났|즐거|즐겁|재밌|재미있|잘\s*(봤|했|됐|돼|나왔|끝났)|잘봤|잘했|잘됐|합격|붙었|성공|해냈|당첨|뽑혔|다행|칭찬\s*(을\s*)?(받|들)(았|었)|(장학금|선물|상을)\s*받(았|게)|뿌듯|설레/ },
   { key: 'greeting', name: '인사', negative: false, re: /^(안녕|하이|hi|hello|반가|ㅎㅇ)|안녕하세요/i },
 ];
 const OTHER_CATEGORY = { key: 'other', name: '기타', negative: false };
@@ -259,6 +259,8 @@ export function collectSignals(em = state.emotion, convo = analyzeConversation()
     textCategory: convo.category.name,
     textCategoryKey: convo.category.key,
     suggestionAllowed: convo.suggestionAllowed,
+    helpAsked: !!convo.helpAsked,
+    saidOkay: /괜찮/.test(convo.lastText ?? ''),
     labelReason: labelSuggestReason(convo.lastText ?? '', !!convo.crisis, em),
     // 텍스트 감정과 불일치 (textemotion.js가 메시지를 보낼 때 채움)
     textEmotion: em.textEmotion ?? UNKNOWN,

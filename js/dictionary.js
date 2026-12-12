@@ -268,6 +268,7 @@ function toggleLinked(name) {
   render();
 }
 
+export async function _finish(useAI) { return finish(useAI); } // 테스트용
 async function finish(useAI) {
   readInputs();
   if (flow.busy) return;

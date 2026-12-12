@@ -101,6 +101,14 @@
   <main class="app-main">
     <!-- ① 마음 날씨 (메인) -->
     <section class="mode-panel" id="mode-weather" role="tabpanel" aria-labelledby="tab-weather">
+      <aside class="key-guide" id="key-guide" aria-label="API 키 안내" hidden>
+        <p>AI 키 없이도 모든 화면이 오프라인 모드로 동작해요(표정 인식·날씨·집중 모드·일지·도구). 구름이의 Gemini 대화를 보려면 본인 Gemini API 키를 입력하세요. 키는 이 브라우저에만 저장되고 코드·서버에 올라가지 않아요.</p>
+        <div class="key-guide-actions">
+          <button type="button" class="btn btn--primary btn--small" id="key-guide-how">키 입력 방법 보기</button>
+          <button type="button" class="btn btn--ghost btn--small" id="key-guide-close">닫기</button>
+        </div>
+      </aside>
+      <p class="key-guide-link"><button type="button" class="link-btn" id="key-guide-reopen" hidden>AI 키 안내 다시 보기</button></p>
       <div class="weather-grid">
         <article class="card card--cam" aria-labelledby="cam-title">
           <div class="card-head">
@@ -736,6 +744,21 @@
     </section>
   </main>
 
+  <footer class="site-footer">
+    <p>이 서비스는 공부 컨디션을 돌아보는 도구이며, 전문 의료·심리 상담을 대체하지 않습니다.</p>
+  </footer>
+
+  <dialog class="key-guide-dialog" id="key-guide-dialog" aria-labelledby="key-guide-title">
+    <h2 id="key-guide-title">키 입력 방법</h2>
+    <ol>
+      <li>Google AI Studio(aistudio.google.com/apikey)에서 본인의 Gemini API 키를 발급해요.</li>
+      <li>이 화면 위쪽 "Gemini API 키" 입력칸에 붙여넣고 "저장"을 눌러요.</li>
+      <li>"이 기기에 기억하기"는 선택이에요. 끄면 창을 닫을 때 키가 지워져요. 공용 컴퓨터에서는 끄세요.</li>
+      <li>키는 화면에 표시되지 않아요. Gemini를 부를 때 Google API에만 전달돼요.</li>
+    </ol>
+    <form method="dialog"><button type="submit" class="btn btn--primary btn--small">닫기</button></form>
+  </dialog>
+
   <!-- 첫 실행: 카메라 사용 동의 -->
   <div class="consent" id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" hidden>
     <div class="consent-box">
@@ -749,6 +772,7 @@
         <li>위험 점수와 구름이 개입(표정·말풍선)은 <strong>내 컴퓨터 안에서 숫자로만 계산</strong>하고 어디로도 보내지 않아요. 진단이 아니고, 언제든 끌 수 있어요.</li>
       </ul>
       <p class="consent-note">동의해도 카메라는 바로 켜지지 않아요. "카메라 켜기" 버튼을 눌렀을 때만 켜져요.<br>카메라 없이 시작해도 대화는 할 수 있어요.</p>
+      <p class="consent-note">이 서비스는 전문 의료·심리 상담을 대체하지 않아요.</p>
       <p class="consent-status" id="consent-status" role="status" hidden></p>
       <div class="consent-actions">
         <button type="button" class="btn btn--primary" id="consent-agree">동의하기</button>
