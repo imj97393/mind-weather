@@ -17,6 +17,7 @@ import { analyzeMessage, applyReplyTextEmotion, textArousal, FACE_WINDOW_MS } fr
 import { choosePersona } from './persona.js';
 import { recordEvent, EVENT, showJournal, resetJournal } from './timeline.js';
 import { focusDictionary } from './dictionary.js';
+import { focusTool } from './tools.js';
 import { onModeChange } from './focusview.js';
 import { FOCUS_NAMES, FOCUS_ICONS, setFocusSim, getFocusSim, CONFUSION_MIN_EACH, CONFUSION_SUM_TH,
   CONFUSION_WEAK_BROW_MIN, CONFUSION_WEAK_SQUINT_MIN, CONFUSION_WEAK_SUM_TH } from './focus.js';
@@ -773,7 +774,7 @@ function initIncongruenceDev() {
 
 /* ---------- 구름이 채팅 ----------
    화면만 다룬다. 프롬프트·API 호출은 chat.js / persona.js. API 키는 여기서 읽거나 보여 주지 않는다. */
-const TOOL_NAMES = { breathing: '호흡 가이드', affectLabel: '마음 이름 붙이기', music: '음악 분위기', cheer: '응원 문구' };
+const TOOL_NAMES = { breathing: '🌬️ 호흡 가이드', affectLabel: '마음 이름 붙이기', music: '🎧 음악 분위기 추천', cheer: '💌 응원 한마디' };
 
 // 감정 사전 탭을 열고 검색창에 포커스 (구름이 제안 버튼, 날씨 카드 바로가기)
 export function openAffectLabel() {
@@ -1026,10 +1027,18 @@ async function runChat(text) {
       bot.after(row);
       scrollChat();
     } else if (res.suggestTool && TOOL_NAMES[res.suggestTool]) {
-      const tag = document.createElement('span');
-      tag.className = 'chat-tag';
-      tag.textContent = `추천 도구: ${TOOL_NAMES[res.suggestTool]} (감정 사전에서 준비 중)`;
-      bot.append(tag);
+      // 10단계: 감정 사전 탭 아래 마음 전환 도구 카드로 바로 가는 칩 (누르기 전에는 아무 기록도 하지 않음)
+      const key = res.suggestTool;
+      const row = document.createElement('div');
+      row.className = 'chat-tool-row';
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'chat-tool-chip';
+      go.textContent = `${TOOL_NAMES[key]} 해 볼까요?`;
+      go.addEventListener('click', () => { setMode('dictionary'); requestAnimationFrame(() => focusTool(key)); });
+      row.append(go);
+      bot.after(row);
+      scrollChat();
     }
     if (res.crisis) addMsg('safety', CRISIS_MESSAGE);
   } catch {

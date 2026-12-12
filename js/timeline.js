@@ -364,7 +364,7 @@ function eventDetail(ev) {
     case EVENT.REPLY:
       return `페르소나: ${PERSONAS[d.persona]?.name ?? '알 수 없음'}; ${d.mode === 'online' ? '온라인 답변' : d.mode === 'offline' ? '오프라인 답변' : '데모 답변'}; ${loopCsv(ev)}`;
     case EVENT.TOOL:
-      return `도구: ${d.name ?? '이름 없음'}; ${d.phase === 'start' ? '시작' : '종료'}${d.completed === false ? '(중간에 그만둠)' : ''}${d.words?.length ? `; 고른 감정: ${d.words.join('·')}` : ''}${ev.loop ? `; ${loopCsv(ev)}` : ''}`;
+      return `도구: ${d.name ?? '이름 없음'}; ${d.phase === 'start' ? '시작' : '종료'}${d.completed === false ? '(중간에 그만둠)' : ''}${d.words?.length ? `; 고른 감정: ${d.words.join('·')}` : ''}${d.detail ? `; ${String(d.detail).replace(/[;\n]/g, ',')}` : ''}${ev.loop ? `; ${loopCsv(ev)}` : ''}`;
     case EVENT.WEATHER_CHANGE:
       return `${CSV_WEATHER[d.from] ?? d.from} → ${CSV_WEATHER[d.to] ?? d.to}`;
     case EVENT.BASELINE:
@@ -673,6 +673,7 @@ function eventLines(ev) {
   if (ev.type === EVENT.TOOL) {
     lines.push(`${d.name ?? '도구'} ${d.phase === 'start' ? '시작' : '종료'}${d.completed === false ? ' (중간에 그만둠)' : ''}`);
     if (d.words?.length) lines.push(`고른 감정: ${d.words.join(', ')}`);
+    if (d.detail) lines.push(String(d.detail));
   }
   lines.push(`날씨: ${WEATHER_NAMES[ev.weather] ?? '—'}`);
   lines.push(`표정 V ${fmtSigned(ev.v)} · A ${fmtSigned(ev.a)}`);

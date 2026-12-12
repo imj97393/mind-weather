@@ -8,7 +8,7 @@
 
 | # | 주소 | 누가 | 용도 | 보내는 내용 | 막았나 |
 |---|---|---|---|---|---|
-| 1 | `https://generativelanguage.googleapis.com/v1beta/models/{모델}:generateContent` (POST) | 앱 `js/chat.js` | 구름이 답변, 마음 이름 붙이기 요약, 연결 진단 ④ | 동적 System Prompt(감정 이름·V·A·날씨 같은 숫자 변수), 사용자가 쓴 글, 최근 대화. 마음 이름 붙이기에서는 "구름이에게 정리 받기"를 눌렀을 때만 상황·생각 글과 고른 감정 이름. 키는 `x-goog-api-key` 헤더. **영상·이미지·랜드마크 좌표는 넣지 않음**(코드 확인) | 허용 |
+| 1 | `https://generativelanguage.googleapis.com/v1beta/models/{모델}:generateContent` (POST) | 앱 `js/chat.js` | 구름이 답변, 마음 이름 붙이기 요약, 응원 한마디(10단계), 연결 진단 ④ | 동적 System Prompt(감정 이름·V·A·날씨 같은 숫자 변수), 사용자가 쓴 글, 최근 대화. 마음 이름 붙이기에서는 "구름이에게 정리 받기"를 눌렀을 때만 상황·생각 글과 고른 감정 이름. 키는 `x-goog-api-key` 헤더. **영상·이미지·랜드마크 좌표는 넣지 않음**(코드 확인) | 허용 |
 | 2 | `https://generativelanguage.googleapis.com/v1beta/models?pageSize=…`, `…/models/{모델}` (GET) | 앱 `js/chat.js` 모델 이름 확인·연결 진단 ①②③ | 서버 도달·키 확인, 첫 요청 전과 연결 진단 ③에서 모델 목록(최대 3쪽, 생성 호출 예산에 세지 않음)으로 후보 5개의 정확한 이름 확인 | 본문 없음, 키 헤더만 | 허용 |
 | 3 | `https://generativelanguage.googleapis.com/` (GET, no-cors) | 앱 `js/chat.js` 연결 진단 ① 실패 시에만 | CORS 차단과 네트워크 단절 구분 | 본문·키 없음 | 허용 |
 | 4 | `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs` | 앱 `js/vision.js` (동적 import) | MediaPipe 라이브러리 내려받기 | 없음(내려받기만) | 스크립트라 connect-src 대상 아님 (허용) |
@@ -21,6 +21,7 @@
 
 앱 코드에서 `fetch`를 쓰는 곳은 `js/chat.js` 세 곳(1·2·3번)뿐이다. XMLHttpRequest, sendBeacon, WebSocket은 앱 코드에 없다.
 마음 일지 CSV 내려받기는 브라우저 안에서 만든 Blob 주소로 저장하는 것이라 외부 요청이 아니다.
+10단계 음악 분위기 추천의 YouTube 링크(`https://www.youtube.com/results?search_query=…`)는 사용자가 누를 때만 새 탭으로 여는 일반 링크(`<a target="_blank" rel="noopener noreferrer">`, referrer 없음)라 앱의 요청이 아니다. 검색어(분위기 이름)만 담기고, 임베드·API·외부 스크립트는 없다.
 
 ## 2. MediaPipe 로그 요청(8번)에 들어가는 내용 — 코드 확인
 
@@ -91,4 +92,10 @@ connect-src 'self' https://generativelanguage.googleapis.com
 
 **알려진 한계**
 - 가중치·정규화 기준은 AI 초안이라 실제 사용자 자료로 맞추지 않았다. 표정 연기·조명·책 읽기 자세에 따라 점수가 흔들린다. 점수는 원인이 아니라 신호의 합이다.
+
+## 8. 마음 전환 도구 (10단계, 2026-12-12)
+- **응원 한마디**만 Gemini를 부를 수 있다(1번 요청). 보내는 것은 고정 System Prompt + 날씨 이름·표정 감정 이름·쾌/각성 숫자(소수 둘째 자리)·집중 상태 이름뿐이다(`toolpicks.js` `cheerUserText`, Node 테스트로 다른 칸이 없음을 확인). 얼굴 영상·좌표·사용자 글은 없다. 키 없음·오프라인 강제·절약 모드·한도 소진이면 요청하지 않고 준비된 문구를 쓴다. 한 번 켤 때 최대 3번, 같은 호출 예산(`quota.js`)을 쓴다.
+- 호흡 가이드·음악 분위기·마음 색·간식은 외부 요청이 없다(인터넷 없이 동작). 사용자 자유 글을 받지 않아 위기 표현 처리 경로가 필요 없다.
+- 음악 링크는 누를 때만 외부 사이트(YouTube 검색 결과)로 이동한다는 안내를 카드와 개인정보 안내(동의 창)에 적었다. 특정 곡·가수 이름은 넣지 않았다.
+- 마음 일지에는 도구 이름·시작/종료·중간에 그만둠 여부·짧은 상세(호흡 방식과 횟수, Gemini/준비된 문구 횟수, 연 음악 분위기 이름, 마음 색·간식 이름)만 남는다.
 

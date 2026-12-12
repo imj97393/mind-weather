@@ -648,7 +648,7 @@ body.weather-fog { --blur: 18px; }
 
 /* ---------- 감정 사전: 마음 이름 붙이기 ---------- */
 .card--label { color: var(--ink); outline: none; }
-.card--tools-more { margin-top: 16px; min-height: 0; padding: 18px; }
+
 .label-steps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
 .label-steps li { padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; background: var(--inner-bg); color: var(--ink-soft); border: 1px solid var(--line); }
 .label-steps li.is-done { color: var(--ink); }
@@ -1049,3 +1049,51 @@ body.weather-storm .effect-down { color: #ff9a85; }
 .journal-risk-toggle small { color: var(--ink-soft); }
 @media (prefers-reduced-motion: reduce) { .cloud-bubble { animation: none; } }
 .journal-line-card .card-head { flex-wrap: wrap; }
+
+/* ---------- 10단계: 마음 전환 도구 (감정 사전 탭 아래) ---------- */
+.card--tools { margin-top: 16px; color: var(--ink); display: grid; gap: 10px; }
+.tools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.tool-card { background: var(--inner-bg); border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: grid; gap: 8px; align-content: start; }
+.tool-title { margin: 0; font-family: var(--font-brand); font-size: 1.1rem; font-weight: 400; }
+.tool-desc, .tool-why { margin: 0; font-size: 0.9rem; line-height: 1.55; }
+.tool-meta, .tool-source, .tool-delta { margin: 0; font-size: 0.78rem; color: var(--ink-soft); }
+.tool-delta:empty, .tool-source:empty { display: none; }
+.tool-caution { margin: 0; font-size: 0.8rem; color: var(--ink-soft); }
+.tool-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.breath-choice { display: flex; flex-wrap: wrap; gap: 6px; }
+.breath-choice label { display: inline-flex; gap: 4px; align-items: center; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.85rem; cursor: pointer; background: var(--solid); }
+.breath-choice input:checked + span { font-weight: 700; }
+.breath-choice label:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.breath-stage { display: grid; justify-items: center; gap: 6px; padding: 6px 0; }
+.breath-circle {
+  width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(circle at 40% 35%, #ffffff, #9cc7ee 70%); border: 2px solid var(--accent);
+  color: #0e2c44; font-size: 1.6rem; font-weight: 700;
+  transform: scale(0.6); transition-property: transform; transition-timing-function: ease-in-out;
+}
+.breath-circle.is-inhale, .breath-circle.is-hold { transform: scale(1); }
+.breath-circle.is-exhale { transform: scale(0.6); }
+.breath-phase { margin: 0; font-size: 1rem; font-weight: 700; text-align: center; }
+.breath-bar { width: 100%; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.breath-bar span { display: block; height: 100%; width: 0; background: var(--accent); }
+
+.cheer-line { margin: 0; padding: 10px 12px; border-left: 4px solid var(--accent); background: var(--solid); border-radius: 10px; font-size: 0.98rem; line-height: 1.6; }
+
+.music-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.music-list li { display: grid; gap: 4px; padding: 8px 10px; background: var(--solid); border: 1px solid var(--line); border-radius: 12px; }
+.music-list strong { font-size: 0.92rem; }
+.music-list small { font-size: 0.78rem; color: var(--ink-soft); }
+.music-list a { justify-self: start; margin-top: 2px; font-size: 0.82rem; text-decoration: none; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--accent); color: var(--ink); background: var(--solid); white-space: nowrap; }
+.music-list a:hover, .music-list a:focus-visible { background: var(--accent); color: #fff; }
+
+.color-result { display: grid; gap: 8px; }
+.color-swatch { border-radius: 14px; padding: 18px 12px; display: grid; gap: 2px; border: 1px solid rgba(0, 0, 0, 0.12); }
+.color-swatch span { font-weight: 700; font-size: 1rem; }
+.color-swatch small { font-size: 0.78rem; }
+.snack-line { margin: 0; font-size: 0.9rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  /* 원이 커졌다 작아지지 않고, 숫자와 진행 막대로만 안내한다 */
+  .breath-circle, .breath-circle.is-inhale, .breath-circle.is-hold, .breath-circle.is-exhale { transition: none; transform: none; }
+}

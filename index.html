@@ -591,10 +591,78 @@
         </div>
       </article>
 
-      <div class="card card--placeholder card--tools-more">
-        <h2 class="card-title">다른 도구</h2>
-        <p class="placeholder-text">호흡 가이드·응원 한마디·음악 분위기는 준비 중이에요.</p>
-      </div>
+      <section class="card card--tools" id="tools-card" aria-labelledby="tools-title">
+        <div class="card-head">
+          <h2 class="card-title" id="tools-title">🌈 마음 전환 도구</h2>
+          <span class="sim-help" id="tools-now" aria-live="polite"></span>
+        </div>
+        <p class="sim-help">지금 날씨에 맞춰 골라 드려요. 모두 인터넷 없이도 쓸 수 있어요. 시작·끝은 마음 일지에 기록되고, 끝난 뒤 10초 동안의 쾌(V) 변화가 "구름이 반응 효과" 표에 나와요.</p>
+        <div class="tools-grid">
+          <!-- 1) 호흡 가이드 -->
+          <article class="tool-card" id="tool-breath" aria-labelledby="breath-title">
+            <h3 class="tool-title" id="breath-title">🌬️ 호흡 가이드</h3>
+            <p class="tool-desc" id="breath-desc">들이쉬기 4초 · 멈추기 7초 · 내쉬기 8초를 4번 해요.</p>
+            <div class="breath-choice" id="breath-choice" role="radiogroup" aria-label="호흡 방식" hidden></div>
+            <div class="breath-stage" id="breath-stage" hidden>
+              <div class="breath-circle" id="breath-circle" aria-hidden="true"><span id="breath-count"></span></div>
+              <p class="breath-phase" id="breath-phase" aria-live="assertive"></p>
+              <p class="tool-meta" id="breath-round"></p>
+              <div class="breath-bar" aria-hidden="true"><span id="breath-bar"></span></div>
+            </div>
+            <p class="tool-caution">⚠️ 어지럽거나 숨이 불편하면 바로 그만두고 평소처럼 숨 쉬어요.</p>
+            <div class="tool-actions">
+              <button type="button" class="btn btn--primary btn--small" id="breath-start">시작하기</button>
+              <button type="button" class="btn btn--ghost btn--small" id="breath-stop" hidden>그만두기</button>
+            </div>
+            <p class="tool-delta" id="breath-delta" aria-live="polite"></p>
+          </article>
+
+          <!-- 2) 응원 한마디 -->
+          <article class="tool-card" id="tool-cheer" aria-labelledby="cheer-title">
+            <h3 class="tool-title" id="cheer-title">💌 응원 한마디</h3>
+            <p class="tool-desc">지금 날씨와 집중 상태에 맞는 한마디를 건네요.</p>
+            <blockquote class="cheer-line" id="cheer-line" aria-live="polite" hidden></blockquote>
+            <p class="tool-source" id="cheer-source"></p>
+            <div class="tool-actions">
+              <button type="button" class="btn btn--primary btn--small" id="cheer-start">한마디 듣기</button>
+              <button type="button" class="btn btn--ghost btn--small" id="cheer-next" hidden>다른 한마디</button>
+              <button type="button" class="btn btn--ghost btn--small" id="cheer-end" hidden>고마워요, 마칠게요</button>
+            </div>
+            <p class="tool-meta">☁️ AI에는 날씨·감정 이름·쾌/각성·집중 상태 숫자만 가요(얼굴 영상·글은 안 가요).</p>
+            <p class="tool-delta" id="cheer-delta" aria-live="polite"></p>
+          </article>
+
+          <!-- 3) 음악 분위기 추천 -->
+          <article class="tool-card" id="tool-music" aria-labelledby="music-title">
+            <h3 class="tool-title" id="music-title">🎧 음악 분위기 추천</h3>
+            <p class="tool-desc" id="music-desc">지금 마음에 어울리는 분위기 3가지를 골라 드려요.</p>
+            <ul class="music-list" id="music-list" hidden></ul>
+            <p class="tool-meta" id="music-note" hidden>↗ 버튼을 누르면 <strong>외부 사이트(YouTube 검색 결과)로 이동해요</strong>. 새 탭에서 열리고, 검색어만 담겨요.</p>
+            <div class="tool-actions">
+              <button type="button" class="btn btn--primary btn--small" id="music-start">추천 보기</button>
+              <button type="button" class="btn btn--ghost btn--small" id="music-end" hidden>다 골랐어요</button>
+            </div>
+            <p class="tool-delta" id="music-delta" aria-live="polite"></p>
+          </article>
+
+          <!-- 4) 오늘의 마음 색 · 공부 간식 -->
+          <article class="tool-card" id="tool-color" aria-labelledby="color-title">
+            <h3 class="tool-title" id="color-title">🎨 오늘의 마음 색 · 간식</h3>
+            <p class="tool-desc">지금 날씨에 어울리는 색과 가벼운 공부 간식 하나.</p>
+            <div class="color-result" id="color-result" hidden>
+              <div class="color-swatch" id="color-swatch"><span id="color-name"></span><small id="color-hex"></small></div>
+              <p class="tool-why" id="color-why"></p>
+              <p class="snack-line"><span id="snack-icon" aria-hidden="true"></span> <strong id="snack-name"></strong> — <span id="snack-why"></span></p>
+            </div>
+            <div class="tool-actions">
+              <button type="button" class="btn btn--primary btn--small" id="color-start">추천 받기</button>
+              <button type="button" class="btn btn--ghost btn--small" id="color-next" hidden>다른 추천</button>
+              <button type="button" class="btn btn--ghost btn--small" id="color-end" hidden>마칠게요</button>
+            </div>
+            <p class="tool-delta" id="color-delta" aria-live="polite"></p>
+          </article>
+        </div>
+      </section>
     </section>
 
     <!-- ④ 마음 일지 -->
@@ -677,6 +745,7 @@
         <li><strong>얼굴 영상은 이 브라우저 안에서만 처리</strong>되고, 저장하거나 어디로도 보내지 않아요.</li>
         <li>서버(Gemini)로는 <strong>감정 숫자와 내가 쓴 글만</strong> 가요.</li>
         <li>카메라는 <strong>언제든 위쪽 버튼으로 끌 수 있어요.</strong></li>
+        <li>음악 추천 링크는 <strong>내가 누를 때만 외부 사이트(YouTube)로 이동</strong>해요. 검색어만 담기고, 그 전에는 아무것도 보내지 않아요.</li>
         <li>위험 점수와 구름이 개입(표정·말풍선)은 <strong>내 컴퓨터 안에서 숫자로만 계산</strong>하고 어디로도 보내지 않아요. 진단이 아니고, 언제든 끌 수 있어요.</li>
       </ul>
       <p class="consent-note">동의해도 카메라는 바로 켜지지 않아요. "카메라 켜기" 버튼을 눌렀을 때만 켜져요.<br>카메라 없이 시작해도 대화는 할 수 있어요.</p>
