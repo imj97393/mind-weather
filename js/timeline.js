@@ -30,12 +30,13 @@ export const EVENT = Object.freeze({
   TOOL: 'tool',                 // data: { name, phase: start|end } → end에서 Δ 측정
   WEATHER_CHANGE: 'weatherChange', // data: { from, to }
   BASELINE: 'baseline',         // data: { reason }
+  CONFUSION: 'confusion',       // data: { heldS, count5m, source } — 혼란 신호(표정 신호일 뿐, 이해도가 아님)
 });
 const EVENT_TYPES = new Set(Object.values(EVENT));
-const EVENT_ICONS = { incongruence: '🎭', chat: '💬', tool: '🔧' }; // 차트에 표시하는 이벤트
+const EVENT_ICONS = { incongruence: '🎭', chat: '💬', tool: '🔧', confusion: '🤔' }; // 차트에 표시하는 이벤트
 const EVENT_NAMES = {
   incongruence: '불일치 감지', chat: '대화', reply: '구름이 답변', tool: '도구',
-  weatherChange: '날씨 전환', baseline: '기준선 보정',
+  weatherChange: '날씨 전환', baseline: '기준선 보정', confusion: '혼란 신호',
 };
 const INCONGRUENCE_NAMES = { masking: '밝은 표정 + 힘든 말', calm: '잔잔한 표정 + 힘든 말', reverse: '무거운 표정 + 괜찮다는 말', weak: '조금 다름' };
 
@@ -59,7 +60,7 @@ const A_COLOR = '#3f7fd0';
 // CSV는 한국어 머리글·값으로 낸다 (엑셀에서 바로 읽을 수 있게). 내부 로그 필드 이름(t, valence 등)은 그대로.
 export const CSV_HEADERS = ['측정시각', '경과초', '감정', '쾌', '각성', '확신도', '날씨', '집중상태', '집중점수', '위험점수', '모드', '이벤트', '이벤트상세'];
 const CSV_WEATHER = { sunny: '햇살', breeze: '산들바람', rain: '비', storm: '폭풍', fog: '안개' };
-const CSV_FOCUS = { focused: '집중', drowsy: '졸림', away: '자리 비움', restless: '산만' };
+const CSV_FOCUS = { focused: '집중', drowsy: '졸림', away: '자리 비움', restless: '산만', unknown: '알 수 없음' };
 const CSV_MODE = { weather: '마음 날씨', focus: '집중 모드', dictionary: '감정 사전', timeline: '마음 일지' };
 const CSV_SOURCE = { dict: '사전', gemini: 'Gemini', demo: '데모' };
 const CSV_BASELINE = { cameraStart: '카메라 시작', manual: '직접 다시 맞춤' };
@@ -97,7 +98,9 @@ function recordTick() {
   lastWeather = em.weather;
 
   const ok = faceUsable();
-  const hasFocus = typeof em.focusScore === 'number'; // 집중 판정(9단계) 전에는 자리만 두고 null
+  // 집중 판정(focus.js): 카메라가 꺼졌거나 정보가 부족하면 상태 'unknown'(알 수 없음), 점수는 빈칸
+  const focusState = em.focusState ?? null;
+  const focusScore = typeof em.focusScore === 'number' ? em.focusScore : null;
   const row = {
     t,
     ts: Date.now(), // 실제 시각(ms). 표시할 때 브라우저 로컬 시간대로 바꾼다
@@ -106,8 +109,8 @@ function recordTick() {
     arousal: ok ? r2(em.arousal) : null,
     confidence: ok ? r2(em.confidence) : null,
     weather: em.weather,
-    focusState: hasFocus ? em.focusState : null,
-    focusScore: hasFocus ? em.focusScore : null,
+    focusState,
+    focusScore,
     riskScore: typeof em.riskScore === 'number' ? em.riskScore : null,
     mode: state.app.mode,
     event: pendingEvents.length ? pendingEvents.map((e) => e.type).join('|') : null,
@@ -332,6 +335,8 @@ function eventDetail(ev) {
       return `${CSV_WEATHER[d.from] ?? d.from} → ${CSV_WEATHER[d.to] ?? d.to}`;
     case EVENT.BASELINE:
       return `이유: ${CSV_BASELINE[d.reason] ?? d.reason ?? '알 수 없음'}`;
+    case EVENT.CONFUSION:
+      return `혼란 신호(눈썹 찌푸림+눈 가늘게, 이해도 아님); ${d.heldS ?? '?'}초 유지; 최근 5분 ${d.count5m ?? '?'}회${d.source === 'sim' ? '; 시뮬레이션' : ''}`;
     default:
       return '';
   }
@@ -402,7 +407,7 @@ export function clearLog() {
 
 /* ---------- 6. 데모 로그 (개발용: 인터넷·카메라 없이 그래프 확인·캡처) ----------
    지금까지의 기록 뒤에 5분을 이어 붙이고, 실제 기록 시계는 5분 앞으로 민다(시간이 겹치지 않게).
-   날씨: 햇살 → 산들바람 → 비 → 폭풍 → 안개. 불일치 2번, 대화 3번, 답변 3번(Δ 오름·비슷·내림), 도구 1번(Δ 오름). */
+   날씨: 햇살 → 산들바람 → 비 → 폭풍 → 안개. 불일치 2번, 대화 3번, 답변 3번(Δ 오름·비슷·내림), 도구 1번(Δ 오름), 혼란 신호 1번, 비 구간은 졸림. */
 function demoRandom(seed) { // 매번 같은 그림이 나오게 고정 씨앗
   let x = seed;
   return () => {
@@ -448,7 +453,9 @@ export function fillDemo() {
       arousal: off ? null : r2(a),
       confidence: off ? null : r2(0.6 + rand() * 0.3),
       weather: off ? 'fog' : weather,
-      focusState: null, focusScore: null, riskScore: null,
+      focusState: off ? 'unknown' : s >= 120 && s < 180 ? 'drowsy' : 'focused',
+      focusScore: off ? null : Math.round((s >= 120 && s < 180 ? 60 : 90) + 5 * Math.sin(s / 6)),
+      riskScore: null,
       mode: s >= 210 && s < 233 ? 'dictionary' : 'weather',
       event: null, events: [], demo: true,
     });
@@ -466,6 +473,7 @@ export function fillDemo() {
     [150, EVENT.INCONGRUENCE, { type: 'reverse', gap: 1.0, faceV: -0.5, textV: 0.5 }],
     [154, EVENT.REPLY, { persona: 'deep', mode: 'demo' }],
     [180, EVENT.WEATHER_CHANGE, { from: 'rain', to: 'storm' }],
+    [196, EVENT.CONFUSION, { heldS: 3.0, count5m: 1, source: 'demo' }],
     [212, EVENT.TOOL, { name: '호흡 가이드', phase: 'start' }],
     [232, EVENT.TOOL, { name: '호흡 가이드', phase: 'end' }],
     [240, EVENT.WEATHER_CHANGE, { from: 'storm', to: 'fog' }],
@@ -611,6 +619,7 @@ function eventLines(ev) {
   const d = ev.data;
   if (ev.type === EVENT.INCONGRUENCE) lines.push(`유형: ${INCONGRUENCE_NAMES[d.type] || d.type || '—'}`);
   if (ev.type === EVENT.CHAT) lines.push(`글 감정: ${d.textEmotion ?? '—'} (V ${fmtSigned(d.textV)})`);
+  if (ev.type === EVENT.CONFUSION) lines.push(`표정 신호일 뿐 이해도가 아니에요 · 최근 5분 ${d.count5m ?? '—'}회`);
   if (ev.type === EVENT.TOOL) {
     lines.push(`${d.name ?? '도구'} ${d.phase === 'start' ? '시작' : '종료'}${d.completed === false ? ' (중간에 그만둠)' : ''}`);
     if (d.words?.length) lines.push(`고른 감정: ${d.words.join(', ')}`);
@@ -804,7 +813,7 @@ export function renderJournal() {
   const summary = summarize();
   renderSummary(summary);
   const cnt = (type) => viewEvents.filter((e) => e.type === type).length;
-  $('journal-legend').textContent = `${EVENT_ICONS.incongruence} ${cnt(EVENT.INCONGRUENCE)} · ${EVENT_ICONS.chat} ${cnt(EVENT.CHAT)} · ${EVENT_ICONS.tool} ${cnt(EVENT.TOOL)} · 배경색 = 날씨`;
+  $('journal-legend').textContent = `${EVENT_ICONS.incongruence} ${cnt(EVENT.INCONGRUENCE)} · ${EVENT_ICONS.chat} ${cnt(EVENT.CHAT)} · ${EVENT_ICONS.tool} ${cnt(EVENT.TOOL)} · ${EVENT_ICONS.confusion} ${cnt(EVENT.CONFUSION)} · 배경색 = 날씨`;
   updateCharts(rows, viewEvents, summary);
   renderEffects();
   document.querySelectorAll('#journal-range [data-range]').forEach((b) => {

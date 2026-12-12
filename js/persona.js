@@ -3,6 +3,7 @@
 import { state } from './state.js';
 import { EMOTION_NAMES, WEATHER_NAMES, LOW_CONFIDENCE } from './emotion.js';
 import { TEXT_EMOTIONS, OCC_TYPES } from './textlex.js';
+import { FOCUS_NAMES } from './focus.js';
 
 /* ==================== 조정용 상수 ==================== */
 const TREND_WINDOW_MS = 30000;   // 추세를 보는 구간: 최근 30초
@@ -30,6 +31,8 @@ export function labelSuggestReason(lastText, crisis, em = state.emotion, now = D
   return null;
 }
 let trackedWeather = null;
+// 깨우는 친구형: 집중 상태가 "졸림"으로 확정된 뒤(이미 3초 히스테리시스) 5초 더 이어지면 쓴다
+export const WAKE_MIN_MS = 5000;
 /* ===================================================== */
 
 /* ---------- 페르소나 표 (사용자 설계: 날씨 → 말투와 속도만) ----------
@@ -41,6 +44,13 @@ export const PERSONAS = {
     weather: null,
     tone: '천천히, 부드럽게 말한다. 먼저 사용자의 말을 그대로 받아 안아 준 뒤, 표정과 다른 점은 "~해 보이기도 해요"처럼 단정 없이 살짝만 언급하고, 둘 다 진짜일 수 있다고 인정한다. 마지막에 어떤 마음이 더 큰지 묻는다. 표정 묘사는 아래 [불일치 유형]이 허용하는 표현만 쓴다.',
     avoid: '"표정이랑 말이 다르네요", "거짓말", "솔직하게 말해 보세요", "사실은 ~하시죠?"처럼 다름을 지적·추궁하는 말, 억지로 "괜찮아요"라고 하기, 진단',
+  },
+  // 졸림(focusState = drowsy)이 이어질 때 날씨 페르소나보다 먼저, 깊은 공감형보다는 나중 (9-1단계, PLAN 3.6)
+  wake: {
+    name: '깨우는 친구형',
+    weather: null,
+    tone: '옆자리 친구처럼 짧고 가볍게 말한다. 한 문장 25자 안팎. 사용자의 말에 먼저 짧게 반응한 뒤, 스트레칭·물 마시기·자세 바꾸기·잠깐(1분) 눈 감고 쉬기 중 딱 하나만 가볍게 권한다.',
+    avoid: '"졸지 마세요", "정신 차려요", "또 졸았어요?"처럼 야단치거나 자책하게 하는 말, 제안 여러 개 한꺼번에, 수면 부족·피로 같은 진단, 표정·눈 감김 수치 언급',
   },
   coach: {
     name: '차분한 코치형',
@@ -78,8 +88,14 @@ const WEATHER_TO_PERSONA = { storm: 'coach', rain: 'comfort', breeze: 'focus', s
 
 // 날씨(히스테리시스를 거친 확정 날씨)로 페르소나를 고른다. 안개는 원인과 상관없이 탐색형.
 // 불일치(메시지를 보낼 때 판정)면 깊은 공감형이 날씨보다 우선한다.
-export function choosePersona(em = state.emotion) {
+// 우선순위: 불일치(깊은 공감형) > 졸림이 이어짐(깨우는 친구형) > 날씨
+export function isDrowsySustained(focus = state.focus, now = performance.now()) {
+  return focus?.state === 'drowsy' && focus.since !== null && focus.since !== undefined && now - focus.since >= WAKE_MIN_MS;
+}
+
+export function choosePersona(em = state.emotion, focus = state.focus, now = performance.now()) {
   if (em.isIncongruent) return 'deep';
+  if (isDrowsySustained(focus, now)) return 'wake';
   return WEATHER_TO_PERSONA[em.weather] ?? 'explorer';
 }
 
@@ -203,9 +219,26 @@ const fmtSigned = (x) => {
   return `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(2)}`;
 };
 
+// 집중 상태 → 프롬프트 문구 (숫자만, "추정"임을 함께 적는다)
+export function focusSignals(f = state.focus) {
+  const known = f && f.state !== 'unknown';
+  const conf = f?.confusion ?? { active: false, count5m: 0 };
+  return {
+    focusState: known ? FOCUS_NAMES[f.state] : UNKNOWN,
+    focusStateKey: f?.state ?? 'unknown',
+    focusScore: known && typeof f.score === 'number' ? `${f.score} (0~100, 추정)` : UNKNOWN,
+    confusion: known
+      ? `${conf.active ? '지금 보임' : '지금은 없음'}, 최근 5분 ${conf.count5m}회 (눈썹 찌푸림+눈 가늘게 뜸이 3초 이상 이어진 표정 신호일 뿐, 이해도가 아님)`
+      : UNKNOWN,
+    confusionActive: known && !!conf.active,
+    confusionCount: known ? conf.count5m : 0,
+  };
+}
+
 export function collectSignals(em = state.emotion, convo = analyzeConversation()) {
   const hasFace = em.currentEmotion !== null && em.source !== null;
   const personaKey = choosePersona(em);
+  const fs = focusSignals();
   return {
     currentEmotion: hasFace ? EMOTION_NAMES[em.currentEmotion] : UNKNOWN,
     confidence: hasFace ? em.confidence.toFixed(2) : UNKNOWN,
@@ -243,10 +276,9 @@ export function collectSignals(em = state.emotion, convo = analyzeConversation()
     textVNum: em.textV,
     incongruenceReason: em.incongruenceReason ?? UNKNOWN,
     surpriseDirection: em.surpriseDirection,
-    // 아직 구현 전인 값: 자리만 둔다 (집중 모드 단계에서 연결)
-    focusState: UNKNOWN,
-    focusScore: UNKNOWN,
-    confusion: UNKNOWN,
+    // 집중 상태 (focus.js, 9-1단계). 카메라가 꺼졌거나 정보가 부족하면 "알 수 없음"
+    ...fs,
+    // 포기 위험 점수는 9-3단계에서 연결
     riskScore: UNKNOWN,
   };
 }
@@ -298,6 +330,16 @@ export function buildSystemPrompt(s = collectSignals()) {
     lines.push(
       '[놀람 확인] 표정은 놀람인데 좋은 놀람인지 당황한 것인지 알 수 없다. 사용자의 말에서 답을 알 수 없고 아직 묻지 않았다면 이렇게 되묻는다: "놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?" 답을 들은 뒤에는 그 답에 맞춰 이어 간다.',
     );
+  }
+  if (s.personaKey === 'wake') {
+    lines.push(
+      '[졸림 지침] 몸의 신호(눈 감김·하품)로 보면 지금 졸린 상태로 추정된다. 추정일 뿐이니 "졸고 있네요"처럼 단정하지 말고, 필요하면 "조금 나른해 보이기도 해요"처럼 추정으로만 말한다.',
+      '- 사용자의 말에 먼저 짧게 반응한 뒤, 스트레칭·물 마시기·자세 바꾸기·잠깐 눈 감고 쉬기 중 하나만 가볍게 권한다(대화 단계와 상관없이 이 한 가지는 허용). 사용자가 힘든 이야기를 하고 있으면 공감을 먼저 길게 하고 권유는 부드럽게.',
+      '- 야단치거나 자책하게 하지 않는다("또 졸았네요", "집중하세요" 금지). 수면·건강 상태를 진단하지 않는다.',
+    );
+  }
+  if (s.confusionActive || s.confusionCount > 0) {
+    lines.push('[혼란 신호] 표정에 혼란을 시사하는 신호가 보였다. 이것은 이해도가 아니다. "이해 못 하셨네요", "어려우시죠?"처럼 단정하지 말고, 필요해 보이면 "막히는 부분이 있으면 같이 쪼개 볼까요?"처럼 가볍게 묻기만 한다.');
   }
   if (s.lowConfidence) {
     lines.push('[표정 신뢰도] 표정 정보가 없거나 확신도가 낮다. 표정을 근거로 말하지 말고 사용자가 쓴 글에만 반응한다.');

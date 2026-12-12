@@ -8,6 +8,9 @@ import {
   setEmotion, clearEmotion,
 } from './emotion.js';
 import { recordEvent, EVENT } from './timeline.js';
+import {
+  focusSignalsFrom, focusBeginBaseline, focusAddBaseline, focusEndBaseline, focusAddFrame, focusReset,
+} from './focus.js';
 
 // 버전을 고정한다. 바꿀 때는 이 줄과 index.html의 CSP(connect-src) 주소를 같이 고친다.
 const MP_VERSION = '1.3.0';
@@ -177,7 +180,8 @@ async function createLandmarker() {
     runningMode: 'VIDEO',
     numFaces: 1,
     outputFaceBlendshapes: true,
-    outputFacialTransformationMatrixes: false,
+    // 9-1단계: 머리 기울기(pitch/yaw)용 4×4 얼굴 변환 행렬 (공식 문서 옵션 이름 확인). 숫자 16개만 쓰고 저장하지 않는다
+    outputFacialTransformationMatrixes: true,
   });
 
   try {
@@ -219,6 +223,7 @@ function modelErrorMessage(err) {
 function startCalibration(reason = 'cameraStart') {
   recordEvent(EVENT.BASELINE, { reason }); // 마음 일지: 기준선을 (다시) 맞춘 시점
   calibrator.reset();
+  focusBeginBaseline(); // 집중 판정의 눈 감김·입·눈썹·고개 기준선도 같은 2초로 다시 맞춘다
   smoothed = null;
   state.vision.calibProgress = 0;
   if (!state.app.simulate) clearEmotion();
@@ -259,16 +264,26 @@ function handleResult(result, dt) {
   const shapes = result.faceBlendshapes?.[0]?.categories;
   drawLandmarks(face);
   state.vision.faceDetected = Boolean(face && shapes);
-  if (!state.vision.faceDetected) return; // 얼굴이 없으면 마지막 감정을 그대로 두고 기준선 시간도 멈춘다
+  if (!state.vision.faceDetected) { // 얼굴이 없으면 마지막 감정을 그대로 두고 기준선 시간도 멈춘다
+    if (calibrator.ready) focusAddFrame(performance.now(), null); // 집중 판정: 얼굴 없음 시간(자리 비움)
+    return;
+  }
 
   const au = blendshapesToAU(shapes);
+  // 집중 신호: 블렌드셰이프 4개 + 변환 행렬에서 구한 각도·위치 (숫자만, 프레임은 보관하지 않음)
+  const focusSig = focusSignalsFrom(shapes, result.facialTransformationMatrixes?.[0]);
 
   if (!calibrator.ready) {
     calibrator.add(au, dt);
+    focusAddBaseline(focusSig);
     state.vision.calibProgress = calibrator.progress;
-    if (calibrator.ready) setVision('running');
+    if (calibrator.ready) {
+      focusEndBaseline();
+      setVision('running');
+    }
     return;
   }
+  focusAddFrame(performance.now(), focusSig);
 
   smoothed = smoothAU(smoothed, correctAU(au, calibrator.baseline), AU_SMOOTHING);
   if (state.app.simulate) return; // 시뮬레이션 중에는 state.emotion을 덮어쓰지 않는다
@@ -333,6 +348,7 @@ export function stopCamera() {
   state.vision.calibProgress = 0;
   state.vision.fps = 0;
   calibrator.reset();
+  focusReset(); // 집중 판정 기록(최근 60초 숫자)도 지운다 → unknown
   smoothed = null;
   setVision('off');
   if (!state.app.simulate) clearEmotion();

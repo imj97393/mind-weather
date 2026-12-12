@@ -462,6 +462,31 @@ body.weather-fog { --blur: 18px; }
 .raw-list dd { margin: 0; color: var(--ink); font-weight: 500; }
 .raw-help { margin: 0; }
 
+/* 집중 상태 칩 (9-1단계, 작게) */
+.focus-chip {
+  display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 4px 8px;
+  padding: 8px 12px; border-radius: 14px; background: var(--inner-bg); font-size: 0.85rem;
+}
+.focus-icon { font-size: 1.1rem; line-height: 1; }
+.focus-label { white-space: nowrap; }
+.focus-label strong { font-weight: 600; }
+.focus-track { height: 8px; min-width: 50px; border-radius: 999px; background: var(--solid); overflow: hidden; }
+.focus-fill {
+  display: block; height: 100%; border-radius: 999px; background: var(--focus-color, #4b9b6e);
+  transform: scaleX(0); transform-origin: left; transition: transform 0.3s ease;
+}
+.focus-score { font-variant-numeric: tabular-nums; min-width: 2.5em; text-align: right; }
+.focus-confusion {
+  grid-column: 1 / -1; justify-self: start; padding: 1px 8px; border-radius: 999px;
+  background: var(--solid); font-size: 0.78rem;
+}
+.focus-note { grid-column: 1 / -1; color: var(--ink-soft); font-size: 0.72rem; }
+.focus-chip[data-state="drowsy"] { --focus-color: #c58a2a; }
+.focus-chip[data-state="away"] { --focus-color: #8a94a3; }
+.focus-chip[data-state="restless"] { --focus-color: #7a68c8; }
+.focus-chip[data-state="unknown"] .focus-track { opacity: 0.4; }
+.focus-raw { grid-template-columns: repeat(2, auto 1fr); }
+
 /* 6감정 확률 */
 .emotion-box {
   display: flex; flex-direction: column; gap: 8px;

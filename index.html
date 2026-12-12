@@ -131,6 +131,14 @@
             <p class="emotion-note" id="emotion-note">카메라를 켜면 여기에 표정 감정이 나타나요.</p>
             <ul class="emotion-bars" id="emotion-bars" aria-label="6감정 확률"></ul>
           </div>
+          <div class="focus-chip" id="focus-chip" data-state="unknown">
+            <span class="focus-icon" id="focus-icon" aria-hidden="true">❔</span>
+            <span class="focus-label">집중 상태 <strong id="focus-name">알 수 없음</strong></span>
+            <span class="focus-track" id="focus-track" role="meter" aria-label="집중 점수 (추정)" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="focus-fill" id="focus-fill"></span></span>
+            <span class="focus-score" id="focus-score">—</span>
+            <span class="focus-confusion" id="focus-confusion" title="눈썹 찌푸림과 눈 가늘게 뜸이 3초 넘게 이어졌어요. 이해도가 아니라 표정 신호일 뿐이에요." hidden>🤔 혼란 신호</span>
+            <small class="focus-note" id="focus-note">추정이에요 · 측정이 아니라 눈·하품·고개·자리 신호로 짐작한 값</small>
+          </div>
           <details class="dev-raw" id="dev-raw">
             <summary>개발용: 감정 원점수 (softmax 전, 0~1)</summary>
             <dl class="raw-list" id="raw-list"></dl>
@@ -244,6 +252,21 @@
             <button type="button" class="btn btn--ghost btn--small" data-preset="mixed">애매함</button>
           </div>
         </div>
+      </details>
+
+      <details class="dev-panel" id="focus-dev">
+        <summary>개발용: 집중 상태 (원신호 · 시뮬레이션)</summary>
+        <dl class="raw-list focus-raw" id="focus-raw"></dl>
+        <p class="sim-help">버튼을 누르면 카메라 대신 가짜 신호(눈 감김·하품·고개 각도·얼굴 없음·눈썹 찌푸림, 숫자만)를 같은 판정기에 넣어요. 상태는 3초 유지돼야 바뀌고, 자리 비움은 얼굴이 5초 없어야 시작돼 약 8초 걸려요. "졸림"은 눈 감김이 쌓이는 PERCLOS(최근 60초)라 다른 버튼으로 바꿔도 한동안 남을 수 있어요. "집중"은 기록을 비우고 집중 상태에서 다시 시작해요. "혼란 신호"는 5초 찌푸린 뒤 집중 신호로 돌아가고, 3초째에 마음 일지에 🤔가 남아요.</p>
+        <div class="dev-buttons" id="focus-sim">
+          <button type="button" class="btn btn--ghost btn--small" data-focus-sim="drowsy">😪 졸림</button>
+          <button type="button" class="btn btn--ghost btn--small" data-focus-sim="away">🚶 자리 비움</button>
+          <button type="button" class="btn btn--ghost btn--small" data-focus-sim="restless">🌀 산만</button>
+          <button type="button" class="btn btn--ghost btn--small" data-focus-sim="confusion">🤔 혼란 신호</button>
+          <button type="button" class="btn btn--ghost btn--small" data-focus-sim="focused">🎯 집중</button>
+          <button type="button" class="btn btn--ghost btn--small" data-focus-sim="">시뮬레이션 끄기</button>
+        </div>
+        <p class="sim-help" id="focus-sim-status" role="status">시뮬레이션 꺼짐 — 카메라 판정을 보여 줘요.</p>
       </details>
 
       <details class="dev-panel">
@@ -489,7 +512,7 @@
       <article class="card journal-line-card" aria-labelledby="journal-line-title">
         <div class="card-head">
           <h2 class="card-title" id="journal-line-title">마음의 흐름 (쾌·각성)</h2>
-          <span class="journal-legend" id="journal-legend" title="🎭 불일치 감지 · 💬 대화 · 🔧 도구 시작·종료 (보고 있는 범위의 개수)">🎭 0 · 💬 0 · 🔧 0 · 배경색 = 날씨</span>
+          <span class="journal-legend" id="journal-legend" title="🎭 불일치 감지 · 💬 대화 · 🔧 도구 시작·종료 · 🤔 혼란 신호(이해도 아님) (보고 있는 범위의 개수)">🎭 0 · 💬 0 · 🔧 0 · 🤔 0 · 배경색 = 날씨</span>
         </div>
         <p class="journal-chart-error" id="journal-chart-error" role="status" hidden></p>
         <div class="journal-line-wrap">
@@ -526,7 +549,7 @@
         <div class="dev-buttons">
           <button type="button" class="btn btn--ghost btn--small" id="journal-demo">데모 로그 채우기 (5분)</button>
         </div>
-        <p class="sim-help">햇살 → 산들바람 → 비 → 폭풍 → 안개로 이어지는 가짜 기록을 지금 기록 뒤에 붙여요. 불일치 2번, 대화 3번, 호흡 도구 1번이 들어 있어요. "데모" 표시가 붙고 CSV로는 내보내지 않아요.</p>
+        <p class="sim-help">햇살 → 산들바람 → 비 → 폭풍 → 안개로 이어지는 가짜 기록을 지금 기록 뒤에 붙여요. 불일치 2번, 대화 3번, 호흡 도구 1번, 혼란 신호 1번(🤔)이 들어 있고 비 구간은 집중상태가 "졸림"이에요. "데모" 표시가 붙고 CSV로는 내보내지 않아요.</p>
       </details>
     </section>
   </main>

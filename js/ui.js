@@ -17,6 +17,7 @@ import { analyzeMessage, applyReplyTextEmotion, textArousal, FACE_WINDOW_MS } fr
 import { choosePersona } from './persona.js';
 import { recordEvent, EVENT, showJournal, resetJournal } from './timeline.js';
 import { focusDictionary } from './dictionary.js';
+import { FOCUS_NAMES, FOCUS_ICONS, setFocusSim, getFocusSim } from './focus.js';
 
 const CONSENT_KEY = 'mw_consent';
 const WEATHERS = Object.keys(WEATHER_NAMES);
@@ -63,6 +64,7 @@ export function initUI() {
   initSensitivity();
   initChat();
   initIncongruenceDev();
+  initFocusDev();
   setInterval(renderTick, RENDER_INTERVAL_MS);
   renderTick();
 }
@@ -379,6 +381,7 @@ function renderTick() {
   renderPersona();
   renderTextMarker();
   renderIncongruenceAlert();
+  renderFocus();
 }
 
 /* ---------- 마음 지도: 현재 위치 점 + 최근 5초 꼬리 + V·A 숫자 ----------
@@ -535,6 +538,81 @@ function renderEmotion() {
       put(`raw-${e}`, has ? em.scores[e].toFixed(2) : '—', (t) => { rawCells[e].textContent = t; });
     }
   }
+}
+
+/* ---------- 집중 상태 칩 (state.focus만 읽는다, 9-1단계) ---------- */
+function renderFocus() {
+  const f = state.focus;
+  if (!f) return;
+  put('focus-state', f.state, (st) => {
+    $('focus-chip').dataset.state = st;
+    $('focus-icon').textContent = FOCUS_ICONS[st] ?? FOCUS_ICONS.unknown;
+    $('focus-name').textContent = FOCUS_NAMES[st] ?? FOCUS_NAMES.unknown;
+  });
+  const score = typeof f.score === 'number' ? f.score : null;
+  put('focus-score', score, (n) => {
+    $('focus-fill').style.transform = `scaleX(${(n ?? 0) / 100})`;
+    $('focus-track').setAttribute('aria-valuenow', String(n ?? 0));
+    $('focus-score').textContent = n === null ? '—' : `${n}점`;
+  });
+  const conf = f.confusion ?? { active: false, count5m: 0 };
+  put('focus-conf', `${conf.active}|${conf.count5m}`, () => {
+    $('focus-confusion').hidden = !conf.active && !conf.count5m;
+    $('focus-confusion').textContent = conf.active ? '🤔 혼란 신호 보임' : `🤔 혼란 신호 최근 5분 ${conf.count5m}회`;
+  });
+  const note = f.state === 'unknown'
+    ? `판정 안 함 (${f.reason ?? '정보 부족'}) · 추정이에요`
+    : `추정이에요 · 측정이 아니라 눈·하품·고개·자리 신호로 짐작한 값${f.source === 'sim' ? ' (시뮬레이션)' : ''}`;
+  put('focus-note', note, (t) => { $('focus-note').textContent = t; });
+
+  if ($('focus-dev').open) {
+    const n = (x, d = 2) => (x === null || x === undefined ? '—' : Number(x).toFixed(d));
+    const rows = [
+      ['상태', `${FOCUS_NAMES[f.state]}${f.pending ? ` → ${FOCUS_NAMES[f.pending]}?` : ''}`],
+      ['원판정', FOCUS_NAMES[f.rawState] ?? '—'],
+      ['이유', f.reason ?? '—'],
+      ['점수', score === null ? '—' : String(score)],
+      ['PERCLOS', f.perclos === null ? '—' : `${(f.perclos * 100).toFixed(1)}%`],
+      ['눈 감김(보정)', n(f.eyeClosure)],
+      ['연속 감김', `${n(f.closedSec, 1)}초`],
+      ['하품(5분)', `${f.yawnCount5m}회`],
+      ['pitch(숙임 +)', f.headPitch === null ? '—' : `${n(f.headPitch, 1)}°${f.headDown ? ' 숙임' : ''}`],
+      ['산만 지수', n(f.restlessIndex)],
+      ['얼굴 없음', `${n(f.noFaceSec, 1)}초`],
+      ['자리 비움(5분)', `${f.awayCount5m}회`],
+      ['혼란 신호(5분)', `${conf.count5m}회${conf.active ? ' · 지금' : ''}`],
+      ['출처', f.source === 'sim' ? '시뮬레이션' : f.source === 'camera' ? '카메라' : '없음'],
+    ];
+    put('focus-raw', JSON.stringify(rows), () => {
+      $('focus-raw').replaceChildren(...rows.flatMap(([k, v]) => {
+        const dt = document.createElement('dt');
+        dt.textContent = k;
+        const dd = document.createElement('dd');
+        dd.textContent = v;
+        return [dt, dd];
+      }));
+    });
+  }
+}
+
+const FOCUS_SIM_TEXT = {
+  drowsy: '😪 졸림 신호(눈 2.5초 감고 1초 뜨기 반복, 20초마다 하품, 고개 조금씩 숙임)를 넣는 중이에요.',
+  away: '🚶 얼굴 없음 신호를 넣는 중이에요. 5초 뒤 자리 비움 1회, 3초 더 지나면 상태가 바뀌어요.',
+  restless: '🌀 고개를 좌우로 크게 돌리고 몸을 움직이는 신호를 넣는 중이에요.',
+  confusion: '🤔 눈썹 찌푸림 + 눈 가늘게 신호를 5초 넣어요(3초째에 혼란 신호 1회). 집중 상태는 그대로예요.',
+  focused: '🎯 정상 깜빡임(4초마다)만 있는 집중 신호를 넣는 중이에요.',
+};
+function initFocusDev() {
+  $('focus-sim').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-focus-sim]');
+    if (!btn) return;
+    const kind = btn.dataset.focusSim || null;
+    setFocusSim(kind);
+    $('focus-sim-status').textContent = kind ? FOCUS_SIM_TEXT[kind] : '시뮬레이션 꺼짐 — 카메라 판정을 보여 줘요.';
+    document.querySelectorAll('#focus-sim [data-focus-sim]').forEach((b) => {
+      b.setAttribute('aria-pressed', String((b.dataset.focusSim || null) === getFocusSim()));
+    });
+  });
 }
 
 /* ---------- 개발용: 감정 시뮬레이션 ----------
@@ -1005,6 +1083,9 @@ function renderSignals() {
     ['날씨', s.weather],
     ['놀람 방향 모호', s.ambiguousValence ? '예' : '아니오'],
     ['최근 30초 V', s.trend],
+    ['집중 상태 (추정)', s.focusState],
+    ['집중 점수', s.focusScore],
+    ['혼란 신호 (이해도 아님)', s.confusion],
     ['페르소나', s.persona],
     ['대화 단계', `${s.conversationStage} (${s.userTurns}번째 말)`],
     ['글 키워드', s.textCategory],

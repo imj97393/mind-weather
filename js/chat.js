@@ -153,6 +153,13 @@ const OFFLINE_TONE = {
   energy: ['', '말해 주셔서 좋아요.', ''],
   explorer: ['', '', ''],
 };
+// 깨우는 친구형(졸림이 이어질 때): 공감 한 줄 뒤에 아래 중 하나만, 질문 형태로 가볍게. 야단치지 않는다
+const OFFLINE_WAKE = [
+  '잠깐 일어나서 기지개 한 번 켜 볼까요?',
+  '물 한 모금 마시고 오는 건 어때요?',
+  '앉은 자세를 살짝 바꿔 보면 어떨까요?',
+  '1분만 눈 감고 쉬었다 해도 괜찮아요. 잠깐 쉬어 볼래요?',
+];
 const AMBIGUOUS_REPLY = '놀란 것 같아요. 좋은 놀람이에요, 아니면 당황스러운 쪽이에요?';
 // 놀람이 모호했는데 말에서 방향이 보일 때 (되묻지 않고 말을 따른다)
 const AMBIGUOUS_RESOLVED = {
@@ -205,6 +212,10 @@ function offlineReply(signals) {
   if (signals.ambiguousValence && signals.surpriseDirection) return AMBIGUOUS_RESOLVED[signals.surpriseDirection];
   if (signals.ambiguousValence && (cat === 'other' || cat === 'greeting')) return AMBIGUOUS_REPLY; // 글에 단서가 없을 때만 표정으로 되묻기
   const parts = [pick(`e-${cat}`, OFFLINE_EMPATHY[cat])];
+  if (signals.personaKey === 'wake') { // 졸림: 공부 제안 대신 몸을 깨우는 것 하나만
+    parts.push(pick('wake', OFFLINE_WAKE));
+    return parts.join(' ');
+  }
   if (signals.suggestionAllowed) {
     parts.push(pick('suggest', OFFLINE_SUGGESTIONS), pick('suggest-q', OFFLINE_SUGGEST_QUESTIONS));
   } else {

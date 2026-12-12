@@ -15,7 +15,8 @@ export const state = {
     weatherCause: 'noData',    // quadrant | ambiguousSurprise | center | lowConfidence | noFace | noData — 지금 날씨가 된 이유
     weatherPending: null,      // 바뀌기를 기다리는 날씨 후보(2초 유지되면 확정), 없으면 null
     weatherSince: 0,           // 지금 날씨가 시작된 시각(Date.now() ms). persona.js가 1초마다 갱신 ("같은 날씨가 길게" 판단)
-    focusState: 'focused',     // focused | drowsy | away | restless
+    focusState: 'unknown',     // focused | drowsy | away | restless | unknown — state.focus.state의 복사본(focus.js)
+    focusScore: null,          // 0~100 집중 점수(추정) — state.focus.score의 복사본, 판정 안 하면 null
     // 텍스트 감정 (state.text의 핵심 값을 같은 이름으로 복사해 둔다. 프롬프트·로그가 state.emotion 하나만 읽게)
     textEmotion: null,         // 기쁨 | 슬픔 | 화남 | 놀람 | 두려움 | 평온 | 중립
     textValence: null,         // -1~1
@@ -31,8 +32,20 @@ export const state = {
     incongruenceConditions: null, // { conf, sign, gap } 각 조건 통과 여부
     surpriseDirection: null,   // 놀람 모호일 때 말로 정한 방향: positive | negative | null
     textMarkerAt: 0,           // 마지막 판정 시각(ms) — 마음 지도 ◆ 마커를 몇 초 보여 주고 지운다
-    persona: null,             // deep | coach | comfort | focus | energy | explorer (불일치면 deep, 아니면 날씨로 1초마다)
+    persona: null,             // deep | wake | coach | comfort | focus | energy | explorer (불일치면 deep, 졸림이 이어지면 wake, 아니면 날씨로 1초마다)
     trend: null,               // 최근 30초 쾌(V) 추세: up | down | flat, 표본이 부족하면 null
+  },
+
+  // 집중 상태 판정 (focus.js, 9-1단계). 숫자만 담는다(영상·이미지 없음)
+  focus: {
+    state: 'unknown',          // focused | drowsy | away | restless | unknown(카메라 꺼짐·정보 부족 → 판정 안 함)
+    score: null,               // 0~100 집중 점수. 측정이 아니라 추정(판단 보조용)
+    perclos: null,             // 최근 60초 중 눈이 감긴 시간 비율(0~1)
+    yawnCount5m: 0,            // 최근 5분 하품 횟수
+    awayCount5m: 0,            // 최근 5분 자리 비움 횟수
+    confusion: { active: false, count5m: 0 }, // 혼란 신호(이해도 아님): 지금 유지 중인지, 최근 5분 횟수
+    headPitch: null,           // 기준선 대비 고개 숙임 각도(도, +면 아래)
+    source: null,              // 'camera' | 'sim' | null
   },
 
   // 마지막 메시지의 텍스트 감정 (textemotion.js)
