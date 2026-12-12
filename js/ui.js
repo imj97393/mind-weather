@@ -18,7 +18,8 @@ import { choosePersona } from './persona.js';
 import { recordEvent, EVENT, showJournal, resetJournal } from './timeline.js';
 import { focusDictionary } from './dictionary.js';
 import { onModeChange } from './focusview.js';
-import { FOCUS_NAMES, FOCUS_ICONS, setFocusSim, getFocusSim, CONFUSION_MIN_EACH, CONFUSION_SUM_TH } from './focus.js';
+import { FOCUS_NAMES, FOCUS_ICONS, setFocusSim, getFocusSim, CONFUSION_MIN_EACH, CONFUSION_SUM_TH,
+  CONFUSION_WEAK_BROW_MIN, CONFUSION_WEAK_SQUINT_MIN, CONFUSION_WEAK_SUM_TH } from './focus.js';
 
 const CONSENT_KEY = 'mw_consent';
 const WEATHERS = Object.keys(WEATHER_NAMES);
@@ -584,7 +585,8 @@ function renderFocus() {
       ['자리 비움(5분)', `${f.awayCount5m}회`],
       ['browDown(AU4)', n(f.browDown)],
       ['eyeSquint(AU7)', n(f.eyeSquint)],
-      ['두 값의 합', f.browDown === null || f.browDown === undefined ? '—' : `${n(f.browDown + f.eyeSquint)} (각 ${CONFUSION_MIN_EACH}+, 합 ${CONFUSION_SUM_TH}+ 3초)`],
+      ['두 값의 합', f.browDown === null || f.browDown === undefined ? '—' : `${n(f.browDown + f.eyeSquint)} (각 ${CONFUSION_MIN_EACH}+·합 ${CONFUSION_SUM_TH}+, 또는 눈썹 ${CONFUSION_WEAK_BROW_MIN}+·눈 ${CONFUSION_WEAK_SQUINT_MIN}+·합 ${CONFUSION_WEAK_SUM_TH}+, 3초)`],
+      ['mouthSmile(웃음 제외용)', n(f.mouthSmile)],
       ['혼란 신호(5분)', `${conf.count5m}회${conf.active ? ' · 지금' : ''}`],
       ['출처', f.source === 'sim' ? '시뮬레이션' : f.source === 'camera' ? '카메라' : '없음'],
     ];

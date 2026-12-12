@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickExpression, EXPRESSIONS, RAIN_CONCERN_MS } from '../js/cloud.js';
+import { pickExpression, explainExpression, EXPRESSIONS, RAIN_CONCERN_MS } from '../js/cloud.js';
 
 const WEATHERS = ['sunny', 'breeze', 'rain', 'storm', 'fog'];
 const FOCUS = ['focused', 'drowsy', 'away', 'restless', 'unknown'];
@@ -32,4 +32,16 @@ test('휴식 > 졸림 > 불일치 > 날씨', () => {
   assert.equal(pickExpression({ focusState: 'drowsy', isIncongruent: true }), 'wake');
   assert.equal(pickExpression({ weather: 'rain', isIncongruent: true }), 'calm');
   assert.equal(pickExpression({ weather: 'sunny', isIncongruent: true }), 'calm');
+});
+
+test('5가지 표정 모두 규칙으로 도달 가능하고, 이유가 붙는다', () => {
+  const seen = new Map();
+  for (const weather of WEATHERS) for (const focusState of FOCUS) for (const onBreak of [false, true]) {
+    for (const isIncongruent of [false, true]) for (const weatherMs of [0, RAIN_CONCERN_MS]) {
+      const r = explainExpression({ weather, focusState, onBreak, isIncongruent, weatherMs });
+      assert.ok(r.reason.length > 0);
+      seen.set(r.expression, r.reason);
+    }
+  }
+  assert.deepEqual([...seen.keys()].sort(), [...EXPRESSIONS].sort());
 });

@@ -48,6 +48,14 @@ export const RESTLESS_MIN_MS = 5000;         // 10초 창에 얼굴이 5초 이�
 //   실제 카메라에서의 효과는 확인하지 못했다. 개발용 패널의 browDown·eyeSquint 값을 보고 조정한다.
 export const CONFUSION_MIN_EACH = 0.12;      // 기준선 뺀 browDown·eyeSquint 각각의 최소값
 export const CONFUSION_SUM_TH = 0.4;         // 두 값의 합 문턱 (이전 조건의 합 0.45보다 소폭 낮음)
+// 9-2b 조정: 완화 뒤에도 실제 카메라에서 안 잡혔다. 사용자가 4초 유지하며 본 값: browDown 0.10, eyeSquint 0.42, 합 0.52
+//   → browDown이 최소값 0.12에 못 미친 것이 원인(이 사람은 눈썹 신호가 약하게 나온다).
+//   전체 최소값을 내리지 않고 "약한 눈썹" 조건을 하나 더 둔다: 눈썹 최소값은 낮추되(0.07) 눈은 0.35 이상 뚜렷하게 가늘고 합도 더 높게(0.47)
+//   일 때만. 웃는 중(mouthSmile)에는 적용하지 않는다(웃으면 눈이 가늘어져 eyeSquint가 크게 오른다). 지속 3초는 그대로.
+export const CONFUSION_WEAK_BROW_MIN = 0.07;  // 약한 눈썹 조건의 browDown 최소값 (관찰값 0.10에 흔들림 여유)
+export const CONFUSION_WEAK_SQUINT_MIN = 0.35; // 약한 눈썹 조건의 eyeSquint 최소값 (눈썹만 강하게 찌푸린 경우를 제외, 관찰값 0.42)
+export const CONFUSION_WEAK_SUM_TH = 0.47;    // 약한 눈썹 조건의 합 문턱 (관찰값 0.52에 흔들림 여유)
+export const CONFUSION_SMILE_VETO = 0.3;      // 기준선 뺀 mouthSmile이 이 이상이면 약한 눈썹 조건을 쓰지 않음
 export const CONFUSION_GAP_MS = 300;         // 이 시간 이하의 끊김은 이어진 것으로 본다(깜빡임 0.1~0.4초, 인식 잡음)
 export const CONFUSION_MS = 3000;
 // --- 공통 ---
@@ -89,6 +97,7 @@ export function focusSignalsFrom(categories, matrix) {
     jaw: b.jawOpen ?? 0,         // 입 벌림(하품)
     brow: pair('browDown'),      // AU4
     squint: pair('eyeSquint'),   // AU7
+    smile: pair('mouthSmile'),   // AU12 (혼란 신호에서 웃음을 제외하는 데만 씀)
     pitch: pose?.pitch ?? null,  // 도, +면 아래(PITCH_DOWN_SIGN 적용)
     yaw: pose?.yaw ?? null,
     tx: pose?.tx ?? null,
@@ -119,6 +128,14 @@ function std(values) {
   if (values.length < 2) return 0;
   const m = values.reduce((s, x) => s + x, 0) / values.length;
   return Math.sqrt(values.reduce((s, x) => s + (x - m) ** 2, 0) / values.length);
+}
+
+/* 한 프레임이 혼란 신호의 모양인가 (기준선 뺀 값). 둘 중 하나: 기본 조건 | 약한 눈썹 조건(웃지 않을 때만) */
+export function isConfusionLook(brow, squint, smile = 0) {
+  const sum = brow + squint;
+  if (brow >= CONFUSION_MIN_EACH && squint >= CONFUSION_MIN_EACH && sum >= CONFUSION_SUM_TH) return true;
+  return smile < CONFUSION_SMILE_VETO && brow >= CONFUSION_WEAK_BROW_MIN && squint >= CONFUSION_WEAK_SQUINT_MIN
+    && sum >= CONFUSION_WEAK_SUM_TH;
 }
 
 /* ---------- 판정기 (시각 t는 ms, 밖에서 넣는다 → 테스트에서 가짜 시간 사용) ---------- */
@@ -157,7 +174,7 @@ export class FocusTracker {
   /* 기준선: vision.js의 "무표정 2초"와 같은 프레임으로 맞춘다 */
   beginBaseline() {
     this.baseline = null;
-    this.baseAcc = { n: 0, blink: 0, jaw: 0, brow: 0, squint: 0, pitch: 0, pn: 0, yaw: 0 };
+    this.baseAcc = { n: 0, blink: 0, jaw: 0, brow: 0, squint: 0, smile: 0, pitch: 0, pn: 0, yaw: 0 };
     this.frames = [];
     this.lastFrameAt = null;
     this.closedSince = null;
@@ -170,7 +187,7 @@ export class FocusTracker {
     if (!this.baseAcc || !sig) return;
     const a = this.baseAcc;
     a.n += 1;
-    a.blink += sig.blink; a.jaw += sig.jaw; a.brow += sig.brow; a.squint += sig.squint;
+    a.blink += sig.blink; a.jaw += sig.jaw; a.brow += sig.brow; a.squint += sig.squint; a.smile += sig.smile ?? 0;
     if (sig.pitch !== null) { a.pitch += sig.pitch; a.yaw += sig.yaw; a.pn += 1; }
   }
 
@@ -178,7 +195,7 @@ export class FocusTracker {
     const a = this.baseAcc;
     if (!a || !a.n) { this.setBaseline({}); return; }
     this.setBaseline({
-      blink: a.blink / a.n, jaw: a.jaw / a.n, brow: a.brow / a.n, squint: a.squint / a.n,
+      blink: a.blink / a.n, jaw: a.jaw / a.n, brow: a.brow / a.n, squint: a.squint / a.n, smile: a.smile / a.n,
       pitch: a.pn ? a.pitch / a.pn : 0, yaw: a.pn ? a.yaw / a.pn : 0,
     });
   }
@@ -187,7 +204,7 @@ export class FocusTracker {
     this.baseAcc = null;
     this.baseline = {
       blink: Math.min(BASELINE_BLINK_MAX, b.blink ?? 0),
-      jaw: b.jaw ?? 0, brow: b.brow ?? 0, squint: b.squint ?? 0, pitch: b.pitch ?? 0, yaw: b.yaw ?? 0,
+      jaw: b.jaw ?? 0, brow: b.brow ?? 0, squint: b.squint ?? 0, smile: b.smile ?? 0, pitch: b.pitch ?? 0, yaw: b.yaw ?? 0,
     };
   }
 
@@ -221,6 +238,7 @@ export class FocusTracker {
     const jaw = Math.max(0, sig.jaw - B.jaw);
     const brow = Math.max(0, sig.brow - B.brow);
     const squint = Math.max(0, sig.squint - B.squint);
+    const smile = Math.max(0, (sig.smile ?? 0) - B.smile);
     const hasPose = sig.pitch !== null && sig.pitch !== undefined;
     const pitch = hasPose ? sig.pitch - B.pitch : null;
     const yaw = hasPose ? sig.yaw - B.yaw : null;
@@ -245,7 +263,7 @@ export class FocusTracker {
       this.confSince = null;
       this.confCounted = false;
     }
-    if (brow >= CONFUSION_MIN_EACH && squint >= CONFUSION_MIN_EACH && brow + squint >= CONFUSION_SUM_TH) {
+    if (isConfusionLook(brow, squint, smile)) {
       this.confSince ??= t;
       this.confLastHit = t;
       if (!this.confCounted && t - this.confSince >= CONFUSION_MS) {
@@ -255,7 +273,7 @@ export class FocusTracker {
       }
     }
 
-    this.last = { eye, jaw, brow, squint, pitch, yaw, headDown, closed };
+    this.last = { eye, jaw, brow, squint, smile, pitch, yaw, headDown, closed };
     this.frames.push({ t, dt, face: true, closed, headDown, yaw, tx: hasPose ? sig.tx : null, ty: hasPose ? sig.ty : null });
     this.prune(t);
   }
@@ -353,6 +371,7 @@ export class FocusTracker {
       headDown,
       browDown: this.last ? Math.round(this.last.brow * 100) / 100 : null,   // 기준선 뺀 AU4
       eyeSquint: this.last ? Math.round(this.last.squint * 100) / 100 : null, // 기준선 뺀 AU7
+      mouthSmile: this.last ? Math.round(this.last.smile * 100) / 100 : null,
     };
   }
 
@@ -410,7 +429,7 @@ function emptyFocus(source = null) {
     state: 'unknown', score: null, perclos: null, yawnCount5m: 0, awayCount5m: 0,
     confusion: { active: false, count5m: 0 }, headPitch: null, source, since: null,
     rawState: 'unknown', reason: '카메라 꺼짐', pending: null, eyeClosure: null, closedSec: 0, noFaceSec: 0, restlessIndex: null, headDown: false,
-    browDown: null, eyeSquint: null,
+    browDown: null, eyeSquint: null, mouthSmile: null,
   };
 }
 

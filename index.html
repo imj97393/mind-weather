@@ -365,11 +365,20 @@
             <label>휴식 <input type="number" id="pomo-break-min" min="3" max="15" step="1"> 분</label>
             <small class="room-sub">집중 15~50분, 휴식 3~15분. 진행 중에 바꾸면 다음 구간부터 적용돼요.</small>
           </div>
-          <label class="check"><input type="checkbox" id="pomo-chime"> 끝날 때 부드러운 알림음 (켜면 한 번 들려줘요)</label>
+          <label class="check"><input type="checkbox" id="pomo-chime"> 끝날 때 종소리 알림 (켜면 한 번 들려줘요)</label>
+          <div class="chime-test">
+            <button type="button" class="btn btn--ghost btn--small" data-chime="focus">🔔 집중 끝 소리 듣기</button>
+            <button type="button" class="btn btn--ghost btn--small" data-chime="break">🔔 휴식 끝 소리 듣기</button>
+          </div>
         </article>
 
         <article class="room-card room-cloud" aria-label="구름이와 집중 상태">
           <div class="cloud-big" id="cloud-big"></div>
+          <p class="room-sub cloud-why" id="cloud-why"></p>
+          <div class="cloud-preview-box">
+            <p class="room-sub">표정 미리보기 — 누르면 3초 동안 보여 줘요 (기록·대화에는 영향 없음)</p>
+            <div class="cloud-preview" id="cloud-preview" role="group" aria-label="구름이 표정 미리보기"></div>
+          </div>
           <div class="focus-chip" id="fm-chip" data-state="unknown">
             <span class="focus-icon" id="fm-icon" aria-hidden="true">📷</span>
             <span class="focus-label">집중 상태 <strong id="fm-state">카메라 꺼짐</strong></span>
@@ -388,6 +397,7 @@
               <button type="button" class="btn btn--ghost btn--small" data-noise="white" aria-pressed="false">화이트 노이즈</button>
               <button type="button" class="btn btn--ghost btn--small" data-noise="pink" aria-pressed="false">핑크 노이즈</button>
               <button type="button" class="btn btn--ghost btn--small" data-noise="rain" aria-pressed="false">빗소리</button>
+              <button type="button" class="btn btn--ghost btn--small" data-noise="library" aria-pressed="false">독서실</button>
             </div>
             <label class="noise-volume">볼륨 <input type="range" id="noise-volume" min="0" max="100" step="1" value="20"> <output id="noise-volume-value" for="noise-volume">20</output></label>
             <label class="check"><input type="checkbox" id="noise-keep" checked> 탭을 떠나도 소리 유지</label>

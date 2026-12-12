@@ -4,7 +4,7 @@ import { state } from './state.js';
 import { FOCUS_NAMES, FOCUS_ICONS } from './focus.js';
 import { isDrowsySustained } from './persona.js';
 import { recordEvent, EVENT, onJournalClear } from './timeline.js';
-import { createCloud, pickExpression } from './cloud.js';
+import { createCloud, explainExpression, EXPRESSIONS, EXPRESSION_NAMES } from './cloud.js';
 import {
   Pomodoro, SessionStats, normalizeSettings, formatClock, formatDuration, summaryLine,
   CYCLES_PER_LONG, LONG_BREAK_MIN,
@@ -16,6 +16,7 @@ const SETTINGS_KEY = 'mw_pomodoro';  // 분 설정만 저장
 const TICK_MS = 250;                 // 화면 갱신·요약 표본 간격
 const SUMMARY_KEEP = 4;              // 화면에 남기는 집중 시간 요약 수
 const RING_LENGTH = 2 * Math.PI * 92; // 원형 진행 표시 둘레(반지름 92)
+const PREVIEW_MS = 3000;             // 표정 미리보기를 누르면 이 시간만 보여 주고 실제 표정으로 돌아간다
 /* =================================================== */
 
 const PHASE_NAMES = { focus: '집중 시간', short: '짧은 휴식', long: '긴 휴식' };
@@ -27,6 +28,7 @@ let summaries = [];        // { round, reason, result }
 let lastSampleAt = 0;
 let bigCloud = null;
 let smallCloud = null;
+let preview = null;        // { expression, until } — 화면에서만 쓴다(상태·기록·프롬프트에 넣지 않음)
 const shown = {};
 
 function put(key, value, apply) {
@@ -45,6 +47,7 @@ function saveSettings(s) {
 
 /* ---------- 타이머 사건 → 마음 일지, 요약, 알림 ---------- */
 function handle(events) {
+  let notice = null; // 한꺼번에 여러 구간이 끝났으면(오래 숨었던 탭) 마지막 알림만
   for (const e of events) {
     if (e.type === 'focusStart') {
       stats = new SessionStats();
@@ -56,17 +59,18 @@ function handle(events) {
       summaries = [{ round: e.round, reason: e.reason, result }, ...summaries].slice(0, SUMMARY_KEEP);
       recordEvent(EVENT.POMODORO, { action: 'end', round: e.round, reason: e.reason, ...result });
       renderSummaries();
-      if (e.reason === 'done') announce('집중 시간이 끝났어요. 쉬어 갈 시간이에요.');
+      if (e.reason === 'done') notice = ['집중 시간이 끝났어요. 쉬어 갈 시간이에요.', 'focus'];
     } else if (e.type === 'breakStart') {
       recordEvent(EVENT.POMODORO, { action: 'breakStart', round: e.round, minutes: e.minutes, long: e.long });
     } else if (e.type === 'breakEnd' && e.reason === 'done') {
-      announce('휴식이 끝났어요. 준비되면 시작을 눌러 주세요.');
+      notice = ['휴식이 끝났어요. 준비되면 시작을 눌러 주세요.', 'break'];
     }
   }
+  if (notice) announce(...notice);
 }
 
 // 구간이 끝났을 때: 화면 변화 + (사용자가 켠 경우만) 알림음
-function announce(text) {
+function announce(text, kind) {
   $('pomo-banner').textContent = text;
   $('pomo-banner').hidden = false;
   const card = $('pomo-card');
@@ -74,7 +78,7 @@ function announce(text) {
   void card.offsetWidth; // 애니메이션 다시 시작
   card.classList.add('is-done');
   if (state.app.mode !== 'focus') $('tab-focus').classList.add('has-alert');
-  if ($('pomo-chime').checked) playChime();
+  if ($('pomo-chime').checked) playChime(kind);
 }
 
 function act(method) {
@@ -160,12 +164,34 @@ function renderCloud(now) {
   // 졸림은 "이어질 때"만 깨우기 (깨우는 친구형 페르소나와 같은 기준)
   const focusState = f.state === 'drowsy' && !isDrowsySustained(f) ? 'focused' : f.state;
   const onBreak = timer.phase !== 'focus' && timer.status !== 'idle';
-  const expression = pickExpression({
+  const real = explainExpression({
     weather: em.weather, focusState, onBreak, isIncongruent: em.isIncongruent,
     weatherMs: em.weatherSince ? now - em.weatherSince : 0,
   });
-  bigCloud.set(expression);
-  smallCloud.set(expression);
+  if (preview && now >= preview.until) preview = null;
+  const big = preview ? { expression: preview.expression, reason: '미리보기 3초' } : real;
+  bigCloud.set(big.expression);
+  smallCloud.set(real.expression); // 마음 날씨 탭의 작은 구름이는 미리보기의 영향을 받지 않는다
+  put('why', `지금 표정: ${EXPRESSION_NAMES[big.expression]} (이유: ${big.reason})`, (t) => { $('cloud-why').textContent = t; });
+}
+
+function initPreview() {
+  $('cloud-preview').replaceChildren(...EXPRESSIONS.map((expression) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cloud-pick';
+    const art = document.createElement('span');
+    art.setAttribute('aria-hidden', 'true');
+    createCloud(art).set(expression);
+    const name = document.createElement('span');
+    name.textContent = EXPRESSION_NAMES[expression];
+    btn.append(art, name);
+    btn.addEventListener('click', () => {
+      preview = { expression, until: Date.now() + PREVIEW_MS };
+      render();
+    });
+    return btn;
+  }));
 }
 
 function renderSummaries() {
@@ -215,7 +241,8 @@ function initSound() {
   });
   if (!isSupported()) $('noise-status').textContent = '이 브라우저에서는 소리를 만들 수 없어요.';
   $('noise-keep').addEventListener('change', applyHold);
-  $('pomo-chime').addEventListener('change', () => { if ($('pomo-chime').checked) { unlockAudio(); playChime(); } });
+  $('pomo-chime').addEventListener('change', () => { if ($('pomo-chime').checked) { unlockAudio(); playChime('focus'); } });
+  document.querySelectorAll('[data-chime]').forEach((b) => b.addEventListener('click', () => { unlockAudio(); playChime(b.dataset.chime); }));
 }
 
 // ui.js의 setMode()가 탭을 바꿀 때 부른다
@@ -250,6 +277,7 @@ export function initFocusView() {
   $('pomo-skip').addEventListener('click', () => act('skip'));
   $('pomo-reset').addEventListener('click', () => act('reset'));
   initSound();
+  initPreview();
 
   // "기록 모두 지우기"·동의 철회 때 요약도 지운다
   onJournalClear(() => { summaries = []; if (stats) stats = new SessionStats(); renderSummaries(); });

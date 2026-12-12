@@ -17,15 +17,21 @@ export const EXPRESSION_NAMES = { calm: '편안', cheer: '응원', concern: '다
 
 // 입력: weather(sunny|breeze|rain|storm|fog), focusState(졸림은 "이어질 때"만 drowsy로 넘긴다),
 //       onBreak, isIncongruent, weatherMs(지금 날씨가 이어진 시간)
-// 우선순위: 휴식 > 졸림 > 불일치 > 날씨
-export function pickExpression({ weather = 'fog', focusState = 'unknown', onBreak = false, isIncongruent = false, weatherMs = 0 } = {}) {
-  if (onBreak) return 'rest';
-  if (focusState === 'drowsy') return 'wake';
-  if (isIncongruent) return 'calm';
-  if (weather === 'rain') return weatherMs < RAIN_CONCERN_MS ? 'concern' : 'calm';
-  if (weather === 'sunny') return 'cheer';
-  return 'calm'; // storm·breeze·fog
+// 우선순위: 휴식 > 졸림 > 불일치 > 날씨. 반환: { expression, reason(화면에 보여 줄 짧은 이유) }
+export function explainExpression({ weather = 'fog', focusState = 'unknown', onBreak = false, isIncongruent = false, weatherMs = 0 } = {}) {
+  const out = (expression, reason) => ({ expression, reason });
+  if (onBreak) return out('rest', '휴식 중');
+  if (focusState === 'drowsy') return out('wake', '졸림 5초 지속');
+  if (isIncongruent) return out('calm', '말과 표정이 달라 보여 조용히 곁에');
+  if (weather === 'rain') {
+    return weatherMs < RAIN_CONCERN_MS ? out('concern', '비 날씨') : out('calm', '비 날씨가 1분 넘어 차분하게');
+  }
+  if (weather === 'sunny') return out('cheer', '햇살 날씨');
+  if (weather === 'storm') return out('calm', '폭풍 날씨라 한 단계 차분하게');
+  if (weather === 'breeze') return out('calm', '산들바람 날씨');
+  return out('calm', '특별한 신호 없음(안개)');
 }
+export const pickExpression = (input) => explainExpression(input).expression;
 
 /* ---------- 그림 ---------- */
 const face = (name, inner) => `<g class="cl-face cl-face--${name}">${inner}</g>`;

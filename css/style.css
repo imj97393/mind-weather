@@ -995,3 +995,18 @@ body.weather-storm .effect-down { color: #ff9a85; }
   .cl-body, .room-timer.is-done { animation: none !important; }
   .cl-face, .pomo-ring { transition: none; }
 }
+
+/* 9-2b: 표정 이유·미리보기 줄, 알림음 듣기 */
+.cloud-why { text-align: center; }
+.cloud-preview-box { display: grid; gap: 6px; text-align: center; }
+.cloud-preview { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.cloud-pick {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px 6px; cursor: pointer;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--inner-bg); color: var(--ink); font: inherit; font-size: 0.72rem;
+  word-break: keep-all;
+}
+.cloud-pick:hover { background: var(--solid); }
+.cloud-pick:focus-visible { outline: 3px solid #9cc6f2; outline-offset: 2px; }
+.cloud-pick .cloudy { display: block; width: 100%; max-width: 56px; }
+.cloud-pick .cl-body { animation: none !important; }
+.chime-test { display: flex; flex-wrap: wrap; gap: 6px; }
